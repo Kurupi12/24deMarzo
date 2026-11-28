@@ -81,11 +81,23 @@ export function InvoiceDetailModal({
   const getDocumentDescriptor = (mode: 'delivery_order' | 'invoice') => {
     if (mode === 'delivery_order') {
       if (isQuotation) {
+        const rawCustomer = typeof sale.customerName === 'string' ? sale.customerName.trim() : '';
+        const isGenericCustomer =
+          !rawCustomer ||
+          rawCustomer.toLowerCase() === 'sin nombre (consumidor final)' ||
+          rawCustomer.toLowerCase() === 'consumidor final' ||
+          rawCustomer.toLowerCase() === 'sin nombre';
+        const numberPart =
+          sale.saleNumber && sale.saleNumber !== 'PRES-BORRADOR' ? sale.saleNumber : '';
+        const quotationFileName = !isGenericCustomer
+          ? `Presupuesto_${rawCustomer}`
+          : `Presupuesto_${numberPart || 'Consumidor_Final'}`;
+
         return {
           elementId: 'printable-delivery-order',
           paperSize: 'A4' as const,
           lightMode: false,
-          fileName: `Presupuesto_${sale.saleNumber || 'A4'}`,
+          fileName: quotationFileName,
           docLabel: 'Presupuesto de Materiales',
         };
       }
@@ -138,9 +150,13 @@ export function InvoiceDetailModal({
       });
 
       if (alsoOpenWhatsApp) {
+        const docNumberText =
+          sale.saleNumber && sale.saleNumber !== 'PRES-BORRADOR' && sale.saleNumber !== 'VISTA-PREVIA'
+            ? ` N° ${sale.saleNumber}`
+            : '';
         const message = [
           `Depósito 4 de Marzo`,
-          `${desc.docLabel} N° ${sale.saleNumber || ''}`,
+          `${desc.docLabel}${docNumberText}`,
           `Cliente: ${sale.customerName || 'Consumidor Final'}`,
           `Total: ${formatCurrencyPYG(Number(sale.grandTotal || 0))}`,
           `Adjunto el comprobante en PDF.`,

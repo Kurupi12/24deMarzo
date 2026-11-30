@@ -19,6 +19,8 @@ import {
   Trash2,
   PauseCircle,
   Loader2,
+  Lock,
+  RotateCcw,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { SettlementEmployeeData } from './weekly-receipt-a4';
@@ -26,15 +28,20 @@ import { WeeklyReceiptModal } from './weekly-receipt-modal';
 import { AdvanceModal } from './advance-modal';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 import { DateInputPY } from '@/components/common/date-input-py';
+import { useAuth } from '@/lib/auth/auth-context';
 
 interface WeeklySettlementPanelProps {
   onFinanceOverdraft?: (employeeId: string, overdraftAmount: number, periodEndDate?: string) => void;
 }
 
 export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPanelProps = {}) {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
   const { confirm: customConfirm, alert: customAlert } = useCustomDialog();
   const [deletingAdvanceId, setDeletingAdvanceId] = useState<string | null>(null);
   const [pausingInstallmentId, setPausingInstallmentId] = useState<string | null>(null);
+  const [closingWeek, setClosingWeek] = useState(false);
+  const [reopeningWeek, setReopeningWeek] = useState(false);
   // Fechas por defecto: Semana actual (Lunes a Sábado)
   const getInitialDates = () => {
     const now = new Date();
@@ -62,6 +69,14 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
 
   // Datos del backend
   const [settlements, setSettlements] = useState<SettlementEmployeeData[]>([]);
+  const [closedPeriod, setClosedPeriod] = useState<{
+    id: string;
+    periodKey: string;
+    closedAt: string;
+    closedByName: string;
+    closedInstallments: number;
+    notes?: string | null;
+  } | null>(null);
   const [summary, setSummary] = useState({
     totalEmployees: 0,
     totalWeeklySalary: 0,
@@ -85,10 +100,13 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
       const json = await res.json();
       if (json.success && json.data) {
         setSettlements(json.data.settlements || []);
+        setClosedPeriod(json.data.closedPeriod || null);
         setSummary(json.data.summary || {
           totalEmployees: 0,
           totalWeeklySalary: 0,
           totalAdvances: 0,
+          totalLoans: 0,
+          totalDeductions: 0,
           totalNetPayable: 0,
         });
       } else {
@@ -100,6 +118,94 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
       setLoading(false);
     }
   }, [startDate, endDate]);
+
+  const formatShortDate = (isoDate: string) =>
+    new Date(`${isoDate}T12:00:00Z`).toLocaleDateString('es-PY', {
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      timeZone: 'UTC',
+    });
+
+  const handleCloseWeek = async () => {
+    if (closedPeriod || loading || closingWeek) return;
+    const dueLoanCount = settlements.reduce(
+      (sum, emp) => sum + (emp.loanDeductions?.length || 0),
+      0
+    );
+
+    const ok = await customConfirm({
+      title: 'Confirmar Pago y Cerrar Semana',
+      message: `¿Confirmás que ya pagaste los salarios de la semana ${formatShortDate(startDate)} al ${formatShortDate(endDate)} (Neto total: ${formatCurrencyPYG(summary.totalNetPayable)})? Se marcarán automáticamente como COBRADAS ${dueLoanCount} cuota(s) de préstamo incluidas en esta liquidación y la semana quedará finalizada.`,
+      confirmText: 'Sí, Confirmar y Cerrar Semana',
+      cancelText: 'Cancelar',
+      variant: 'success',
+    });
+    if (!ok) return;
+
+    setClosingWeek(true);
+    try {
+      const res = await fetch('/api/v1/hr/settlements', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ startDate, endDate }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        await fetchSettlements();
+        await customAlert({
+          title: 'Semana Pagada y Finalizada',
+          message: `Cierre registrado correctamente. Se marcaron como COBRADAS ${json.data?.closedInstallments ?? dueLoanCount} cuota(s) de préstamo.`,
+          variant: 'success',
+        });
+      } else {
+        await customAlert({
+          title: 'No se pudo cerrar la semana',
+          message: json.error?.message || 'Ocurrió un error al cerrar la liquidación semanal.',
+          variant: 'danger',
+        });
+      }
+    } catch {
+      await customAlert({
+        title: 'Error de Red',
+        message: 'No se pudo conectar con el servidor para cerrar la semana.',
+        variant: 'danger',
+      });
+    } finally {
+      setClosingWeek(false);
+    }
+  };
+
+  const handleReopenWeek = async () => {
+    if (!closedPeriod || !isAdmin || reopeningWeek) return;
+    const ok = await customConfirm({
+      title: 'Reabrir Semana Cerrada',
+      message: `¿Seguro que querés reabrir la semana ${formatShortDate(startDate)} al ${formatShortDate(endDate)}? Las ${closedPeriod.closedInstallments} cuota(s) descontadas en este cierre volverán a quedar pendientes.`,
+      confirmText: 'Sí, Reabrir Semana',
+      cancelText: 'Cancelar',
+      variant: 'warning',
+    });
+    if (!ok) return;
+
+    setReopeningWeek(true);
+    try {
+      const res = await fetch(`/api/v1/hr/settlements?periodKey=${encodeURIComponent(closedPeriod.periodKey)}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (json.success) {
+        await fetchSettlements();
+      } else {
+        await customAlert({
+          title: 'Error',
+          message: json.error?.message || 'No se pudo reabrir la semana.',
+          variant: 'danger',
+        });
+      }
+    } finally {
+      setReopeningWeek(false);
+    }
+  };
 
   useEffect(() => {
     fetchSettlements();
@@ -195,18 +301,75 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
             />
           </div>
 
-          <div className="sm:col-span-4">
+          <div className="sm:col-span-4 flex items-center gap-2">
             <button
               type="button"
               onClick={fetchSettlements}
               disabled={loading}
-              className="w-full py-2 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-md transition-colors flex items-center justify-center gap-1.5"
+              className="flex-1 py-2 px-3 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-md transition-colors flex items-center justify-center gap-1.5"
             >
               <Clock className="w-3.5 h-3.5" />
-              <span>{loading ? 'Calculando Liquidación...' : 'Calcular Periodo'}</span>
+              <span>{loading ? 'Calculando...' : 'Calcular Periodo'}</span>
             </button>
+
+            {!closedPeriod && (
+              <button
+                type="button"
+                onClick={handleCloseWeek}
+                disabled={loading || closingWeek || settlements.length === 0}
+                title="Registrar la semana como pagada y descontar automáticamente todas las cuotas de préstamo del período"
+                className="flex-1 py-2 px-3 rounded-md bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-semibold shadow-md transition-colors flex items-center justify-center gap-1.5"
+              >
+                {closingWeek ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Cerrando...</span>
+                  </>
+                ) : (
+                  <>
+                    <CheckCircle2 className="w-3.5 h-3.5" />
+                    <span>Cerrar Semana Pagada</span>
+                  </>
+                )}
+              </button>
+            )}
           </div>
         </div>
+
+        {closedPeriod && (
+          <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 text-emerald-300">
+              <Lock className="w-4 h-4 text-emerald-400 shrink-0" />
+              <div>
+                <span className="font-bold uppercase tracking-wide">
+                  Semana Pagada y Finalizada
+                </span>
+                <span className="text-emerald-200/80 font-mono text-[11px] block sm:inline sm:ml-2">
+                  &bull; Cerrada el{' '}
+                  {new Date(closedPeriod.closedAt).toLocaleDateString('es-PY', {
+                    day: '2-digit',
+                    month: '2-digit',
+                    year: 'numeric',
+                  })}{' '}
+                  por {closedPeriod.closedByName} ({closedPeriod.closedInstallments} cuota(s) de préstamo cobradas)
+                </span>
+              </div>
+            </div>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={handleReopenWeek}
+                disabled={reopeningWeek}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-amber-500/30 bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 text-[11px] font-mono font-semibold transition-colors disabled:opacity-50 self-start sm:self-auto"
+                title="Revertir el cierre de esta semana (solo Dirección)"
+              >
+                {reopeningWeek ? <Loader2 className="w-3 h-3 animate-spin" /> : <RotateCcw className="w-3 h-3" />}
+                <span>Reabrir Semana</span>
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* ================= TARJETAS RESUMEN DE LA SEMANA ================= */}
@@ -517,56 +680,63 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
                                           {formatCurrencyPYG(loan.remainingBalance)}
                                         </span>
                                       </div>
-                                      <button
-                                        type="button"
-                                        disabled={pausingInstallmentId === loan.installmentId}
-                                        onClick={async () => {
-                                          const ok = await customConfirm({
-                                            title: 'Pausar Cuota Esta Semana',
-                                            message: `¿Confirmás pausar la cuota ${loan.installmentNumber} de ${loan.loanNumber} (${formatCurrencyPYG(loan.amount)}) para ${emp.firstName}? Todas las cuotas pendientes de este préstamo se correrán 7 días hacia adelante.`,
-                                            confirmText: 'Sí, Pausar Cuota',
-                                            cancelText: 'Cancelar',
-                                            variant: 'warning',
-                                          });
-                                          if (!ok) return;
-                                          setPausingInstallmentId(loan.installmentId);
-                                          try {
-                                            const res = await fetch(`/api/v1/hr/loans/${loan.loanId}`, {
-                                              method: 'PATCH',
-                                              headers: { 'Content-Type': 'application/json' },
-                                              body: JSON.stringify({
-                                                action: 'skip_installment',
-                                                installmentId: loan.installmentId,
-                                              }),
+                                      {closedPeriod ? (
+                                        <div className="w-full py-1 px-2 rounded bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[10px] font-mono font-semibold flex items-center justify-center gap-1">
+                                          <CheckCircle2 className="w-3 h-3" />
+                                          <span>COBRADA EN CIERRE SEMANAL</span>
+                                        </div>
+                                      ) : (
+                                        <button
+                                          type="button"
+                                          disabled={pausingInstallmentId === loan.installmentId}
+                                          onClick={async () => {
+                                            const ok = await customConfirm({
+                                              title: 'Pausar Cuota Esta Semana',
+                                              message: `¿Confirmás pausar la cuota ${loan.installmentNumber} de ${loan.loanNumber} (${formatCurrencyPYG(loan.amount)}) para ${emp.firstName}? Todas las cuotas pendientes de este préstamo se correrán 7 días hacia adelante.`,
+                                              confirmText: 'Sí, Pausar Cuota',
+                                              cancelText: 'Cancelar',
+                                              variant: 'warning',
                                             });
-                                            const json = await res.json();
-                                            if (json.success) {
-                                              await fetchSettlements();
-                                            } else {
-                                              await customAlert({
-                                                title: 'Error',
-                                                message: json.error || 'No se pudo pausar la cuota.',
-                                                variant: 'danger',
+                                            if (!ok) return;
+                                            setPausingInstallmentId(loan.installmentId);
+                                            try {
+                                              const res = await fetch(`/api/v1/hr/loans/${loan.loanId}`, {
+                                                method: 'PATCH',
+                                                headers: { 'Content-Type': 'application/json' },
+                                                body: JSON.stringify({
+                                                  action: 'skip_installment',
+                                                  installmentId: loan.installmentId,
+                                                }),
                                               });
+                                              const json = await res.json();
+                                              if (json.success) {
+                                                await fetchSettlements();
+                                              } else {
+                                                await customAlert({
+                                                  title: 'Error',
+                                                  message: json.error || 'No se pudo pausar la cuota.',
+                                                  variant: 'danger',
+                                                });
+                                              }
+                                            } finally {
+                                              setPausingInstallmentId(null);
                                             }
-                                          } finally {
-                                            setPausingInstallmentId(null);
-                                          }
-                                        }}
-                                        className="w-full py-1 px-2 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] font-mono flex items-center justify-center gap-1 transition-colors disabled:opacity-50"
-                                      >
-                                        {pausingInstallmentId === loan.installmentId ? (
-                                          <>
-                                            <Loader2 className="w-3 h-3 animate-spin" />
-                                            <span>Pausando...</span>
-                                          </>
-                                        ) : (
-                                          <>
-                                            <PauseCircle className="w-3 h-3" />
-                                            <span>Pausar esta semana (+7 días)</span>
-                                          </>
-                                        )}
-                                      </button>
+                                          }}
+                                          className="w-full py-1 px-2 rounded bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] font-mono flex items-center justify-center gap-1 transition-colors disabled:opacity-50"
+                                        >
+                                          {pausingInstallmentId === loan.installmentId ? (
+                                            <>
+                                              <Loader2 className="w-3 h-3 animate-spin" />
+                                              <span>Pausando...</span>
+                                            </>
+                                          ) : (
+                                            <>
+                                              <PauseCircle className="w-3 h-3" />
+                                              <span>Pausar esta semana (+7 días)</span>
+                                            </>
+                                          )}
+                                        </button>
+                                      )}
                                     </div>
                                   ))}
                                 </div>

@@ -52,6 +52,7 @@ model User {
   usedTokens          PriceOverrideToken[] @relation("TokenConsumer")
   createdReminders    LocalReminder[]      @relation("ReminderCreator")
   targetedReminders   LocalReminder[]      @relation("ReminderTarget")
+  closedSettlements   WeeklySettlementClose[] @relation("SettlementCloser")
 
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
@@ -693,6 +694,26 @@ model LoanInstallment {
 
   @@index([loanId, isDeducted, scheduledDate])
   @@map("loan_installments")
+}
+
+model WeeklySettlementClose {
+  id                  String   @id @default(uuid())
+  periodKey           String   @unique // ej: "2026-11-23_2026-11-28"
+  startDate           DateTime
+  endDate             DateTime
+  totalEmployees      Int
+  totalWeeklySalary   Decimal  @db.Decimal(14, 2)
+  totalAdvances       Decimal  @db.Decimal(14, 2)
+  totalLoans          Decimal  @db.Decimal(14, 2)
+  totalNetPayable     Decimal  @db.Decimal(14, 2)
+  closedInstallments  Int      @default(0)
+  closedById          String?
+  closedBy            User?    @relation("SettlementCloser", fields: [closedById], references: [id], onDelete: SetNull)
+  notes               String?
+  closedAt            DateTime @default(now())
+
+  @@index([startDate, endDate])
+  @@map("weekly_settlement_closes")
 }
 
 model LeaveRequest {

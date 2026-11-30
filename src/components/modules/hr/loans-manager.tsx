@@ -93,6 +93,7 @@ export function LoansManager({
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [searchTerm, setSearchTerm] = useState('');
   const [skippingInstallmentId, setSkippingInstallmentId] = useState<string | null>(null);
+  const [collectingInstallmentId, setCollectingInstallmentId] = useState<string | null>(null);
   const [togglingLoanId, setTogglingLoanId] = useState<string | null>(null);
   const [deletingLoanId, setDeletingLoanId] = useState<string | null>(null);
 
@@ -441,6 +442,46 @@ export function LoansManager({
       });
     } finally {
       setSkippingInstallmentId(null);
+    }
+  };
+
+  const handleCollectInstallment = async (inst: LoanInstallment) => {
+    if (!selectedLoan) return;
+    const ok = await customConfirm({
+      title: 'Marcar Cuota como Cobrada',
+      message: `¿Confirmás marcar la Cuota ${inst.installmentNumber} de ${selectedLoan.totalInstallments} (${formatCurrencyPYG(inst.amount)}) del préstamo ${selectedLoan.loanNumber} como COBRADA y descontarla del saldo?`,
+      confirmText: 'Sí, Marcar Cobrada',
+      cancelText: 'Cancelar',
+      variant: 'success',
+    });
+    if (!ok) return;
+
+    setCollectingInstallmentId(inst.id);
+    try {
+      const res = await fetch(`/api/v1/hr/loans/${selectedLoan.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'collect_installment', installmentId: inst.id }),
+      });
+      const json = await res.json();
+      if (json.success && json.data) {
+        setSelectedLoan(json.data);
+        setLoans((prev) => prev.map((l) => (l.id === json.data.id ? json.data : l)));
+      } else {
+        await customAlert({
+          title: 'Error al cobrar cuota',
+          message: json.error || 'No se pudo marcar la cuota como cobrada.',
+          variant: 'danger',
+        });
+      }
+    } catch (err: any) {
+      await customAlert({
+        title: 'Error de Red',
+        message: err.message || 'Error al contactar con el servidor.',
+        variant: 'danger',
+      });
+    } finally {
+      setCollectingInstallmentId(null);
     }
   };
 
@@ -1291,31 +1332,53 @@ export function LoansManager({
                       </div>
                     </div>
 
-                    <div>
+                    <div className="flex items-center gap-1.5 flex-wrap justify-end">
                       {inst.isDeducted ? (
                         <span className="text-[10px] font-mono font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                           COBRADA
                         </span>
                       ) : (
-                        <button
-                          type="button"
-                          disabled={skippingInstallmentId === inst.id}
-                          onClick={() => handleSkipInstallment(inst.id)}
-                          className="inline-flex items-center gap-1 text-xs font-mono text-amber-400 hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded px-2.5 py-1 transition-colors disabled:opacity-50"
-                          title="Pausa el descuento de esta semana y corre las fechas 7 días"
-                        >
-                          {skippingInstallmentId === inst.id ? (
-                            <>
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                              <span>Pausando...</span>
-                            </>
-                          ) : (
-                            <>
-                              <PauseCircle className="w-3 h-3" />
-                              <span>Pausar esta semana</span>
-                            </>
-                          )}
-                        </button>
+                        <>
+                          <button
+                            type="button"
+                            disabled={collectingInstallmentId === inst.id || skippingInstallmentId === inst.id}
+                            onClick={() => handleCollectInstallment(inst)}
+                            className="inline-flex items-center gap-1 text-xs font-mono text-emerald-400 hover:text-emerald-300 bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 rounded px-2.5 py-1 transition-colors disabled:opacity-50"
+                            title="Marca esta cuota como COBRADA y actualiza el saldo restante"
+                          >
+                            {collectingInstallmentId === inst.id ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>Cobrando...</span>
+                              </>
+                            ) : (
+                              <>
+                                <Check className="w-3 h-3" />
+                                <span>Marcar Cobrada</span>
+                              </>
+                            )}
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={skippingInstallmentId === inst.id || collectingInstallmentId === inst.id}
+                            onClick={() => handleSkipInstallment(inst.id)}
+                            className="inline-flex items-center gap-1 text-xs font-mono text-amber-400 hover:text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 rounded px-2.5 py-1 transition-colors disabled:opacity-50"
+                            title="Pausa el descuento de esta semana y corre las fechas 7 días"
+                          >
+                            {skippingInstallmentId === inst.id ? (
+                              <>
+                                <Loader2 className="w-3 h-3 animate-spin" />
+                                <span>Pausando...</span>
+                              </>
+                            ) : (
+                              <>
+                                <PauseCircle className="w-3 h-3" />
+                                <span>Pausar esta semana</span>
+                              </>
+                            )}
+                          </button>
+                        </>
                       )}
                     </div>
                   </div>

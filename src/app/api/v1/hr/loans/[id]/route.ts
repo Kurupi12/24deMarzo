@@ -292,6 +292,106 @@ export async function PATCH(
       });
     }
 
+    // 4. Marcar cuota puntual como COBRADA directamente (1 clic desde Cronograma)
+    if (action === 'collect_installment' && installmentId) {
+      const inst = loan.installments.find((i) => i.id === installmentId);
+      if (!inst) {
+        return NextResponse.json(
+          { success: false, error: 'Cuota no encontrada' },
+          { status: 404 }
+        );
+      }
+
+      if (inst.isDeducted) {
+        return NextResponse.json(
+          { success: false, error: 'Esta cuota ya figura como cobrada.' },
+          { status: 400 }
+        );
+      }
+
+      const instAmount = Number(inst.amount);
+      const updatedLoan = await prisma.$transaction(
+        async (tx) => {
+          await tx.loanInstallment.update({
+            where: { id: inst.id },
+            data: {
+              isDeducted: true,
+              deductedDate: new Date(),
+              notes: notes ? String(notes).trim() : 'Cuota marcada como cobrada manualmente',
+            },
+          });
+
+          const newPaid = Number(loan.totalPaid) + instAmount;
+          const newBalance = Math.max(0, Number(loan.remainingBalance) - instAmount);
+          const paidCount = await tx.loanInstallment.count({
+            where: { loanId: loan.id, isDeducted: true },
+          });
+
+          return tx.employeeLoan.update({
+            where: { id: loanId },
+            data: {
+              totalPaid: newPaid,
+              remainingBalance: newBalance,
+              paidInstallments: paidCount,
+              status:
+                newBalance <= 0 || paidCount >= loan.totalInstallments
+                  ? 'PAID'
+                  : loan.status,
+            },
+            include: {
+              employee: {
+                select: {
+                  id: true,
+                  code: true,
+                  firstName: true,
+                  lastName: true,
+                  documentNumber: true,
+                  jobTitle: true,
+                },
+              },
+              installments: { orderBy: { installmentNumber: 'asc' } },
+            },
+          });
+        },
+        { maxWait: 10000, timeout: 30000 }
+      );
+
+      const formattedLoan = {
+        id: updatedLoan.id,
+        loanNumber: updatedLoan.loanNumber,
+        employee: updatedLoan.employee,
+        totalAmount: Number(updatedLoan.totalAmount),
+        installmentAmount: Number(updatedLoan.installmentAmount),
+        totalInstallments: updatedLoan.totalInstallments,
+        paidInstallments: updatedLoan.paidInstallments,
+        totalPaid: Number(updatedLoan.totalPaid),
+        remainingBalance: Number(updatedLoan.remainingBalance),
+        issueDate: updatedLoan.issueDate,
+        firstDeductionDate: updatedLoan.firstDeductionDate,
+        status: updatedLoan.status,
+        reason: updatedLoan.reason,
+        notes: updatedLoan.notes,
+        disbursedFromCash: updatedLoan.disbursedFromCash,
+        installments: updatedLoan.installments.map((i) => ({
+          id: i.id,
+          installmentNumber: i.installmentNumber,
+          amount: Number(i.amount),
+          scheduledDate: i.scheduledDate,
+          deductedDate: i.deductedDate,
+          isDeducted: i.isDeducted,
+          isSkipped: i.isSkipped,
+          settlementPeriod: i.settlementPeriod,
+          notes: i.notes,
+        })),
+      };
+
+      return NextResponse.json({
+        success: true,
+        data: formattedLoan,
+        message: `Cuota ${inst.installmentNumber} de ${loan.totalInstallments} (Gs. ${instAmount.toLocaleString('es-PY')}) marcada como COBRADA.`,
+      });
+    }
+
     return NextResponse.json(
       { success: false, error: 'Acción no válida' },
       { status: 400 }

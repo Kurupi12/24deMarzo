@@ -26,12 +26,14 @@ import {
   Landmark,
   AlertTriangle,
   PackagePlus,
+  Lock,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 import { CreateProductModal } from '../inventory/create-product-modal';
+import { useAuth } from '@/lib/auth/auth-context';
 
 const SUPPLIER_CATEGORIES = [
   { value: 'ALL', label: 'Todos los Rubros' },
@@ -44,6 +46,8 @@ const SUPPLIER_CATEGORIES = [
 ];
 
 export function PurchasesView() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
   const { confirm: customConfirm, alert: customAlert } = useCustomDialog();
   const [activeTab, setActiveTab] = useState<'purchases' | 'suppliers'>('purchases');
 
@@ -59,6 +63,7 @@ export function PurchasesView() {
   const [supplierName, setSupplierName] = useState('');
   const [supplierRuc, setSupplierRuc] = useState('');
   const [paymentCondition, setPaymentCondition] = useState('CONTADO');
+  const [withoutInvoice, setWithoutInvoice] = useState(false);
   const [notes, setNotes] = useState('');
   const [items, setItems] = useState<any[]>([]);
   const [showSupplierDropdown, setShowSupplierDropdown] = useState(false);
@@ -147,8 +152,9 @@ export function PurchasesView() {
   };
 
   useEffect(() => {
+    if (!user?.id) return;
     fetchPurchases();
-  }, [searchQuery]);
+  }, [searchQuery, user?.id]);
 
   useEffect(() => {
     fetchSuppliers();
@@ -163,6 +169,9 @@ export function PurchasesView() {
     fetchAllSuppliers();
     setSupplierSearchInput('');
     setShowSupplierLookupDropdown(false);
+    if (!isAdmin) {
+      setPaymentCondition('CONTADO');
+    }
     fetch('/api/v1/billing/shifts')
       .then((res) => res.json())
       .then((json) => {
@@ -172,7 +181,11 @@ export function PurchasesView() {
         setIsCashShiftOpen(open);
         setIsShiftOwnedBySession(isOwner);
         setShiftOwnerName(ownerName);
-        setDeductFromCashShift(open && isOwner && paymentCondition === 'CONTADO');
+        if (!isAdmin) {
+          setDeductFromCashShift(open && isOwner);
+        } else {
+          setDeductFromCashShift(open && isOwner && paymentCondition === 'CONTADO');
+        }
       })
       .catch(() => {
         setIsCashShiftOpen(false);
@@ -180,7 +193,7 @@ export function PurchasesView() {
         setShiftOwnerName(null);
         setDeductFromCashShift(false);
       });
-  }, [showCreateModal]);
+  }, [showCreateModal, isAdmin]);
 
   // Buscar productos mientras tipea en la compra (con debounce y AbortController)
   useEffect(() => {
@@ -253,7 +266,7 @@ export function PurchasesView() {
   const selectSupplierForPurchase = (sup: any) => {
     setSupplierRuc(sup.ruc);
     setSupplierName(sup.name);
-    if (sup.creditDays && sup.creditDays > 0) {
+    if (isAdmin && sup.creditDays && sup.creditDays > 0) {
       const supportedTerm = [15, 30, 45, 60].includes(Number(sup.creditDays))
         ? `CREDITO_${sup.creditDays}`
         : 'CREDITO_30';
@@ -273,11 +286,28 @@ export function PurchasesView() {
     if (items.length === 0) {
       customAlert({
         title: 'Detalle Requerido',
-        message: 'Debe agregar al menos un material o producto a la factura de compra.',
+        message: 'Debe agregar al menos un material o producto a la compra.',
         variant: 'warning',
       });
       return;
     }
+
+    if (!isAdmin && !(isCashShiftOpen && isShiftOwnedBySession)) {
+      customAlert({
+        title: 'Caja del Día Requerida',
+        message: 'Para cargar una compra de mercadería tenés que tener abierta tu propia Caja del Día.',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    const effectiveCondition = isAdmin ? paymentCondition : 'CONTADO';
+    const effectiveDeduct = isAdmin
+      ? effectiveCondition === 'CONTADO'
+        ? deductFromCashShift
+        : false
+      : true;
+
     setSavingPurchase(true);
     try {
       const res = await fetch('/api/v1/inventory/purchases', {
@@ -287,8 +317,9 @@ export function PurchasesView() {
           invoiceNumber: invoiceNumber.trim(),
           supplierName: supplierName.trim(),
           supplierRuc: supplierRuc.trim(),
-          paymentCondition,
-          deductFromCashShift: paymentCondition === 'CONTADO' ? deductFromCashShift : false,
+          paymentCondition: effectiveCondition,
+          deductFromCashShift: effectiveDeduct,
+          withoutInvoice,
           notes: notes.trim(),
           items,
         }),
@@ -299,13 +330,16 @@ export function PurchasesView() {
         setInvoiceNumber('');
         setSupplierName('');
         setSupplierRuc('');
+        setWithoutInvoice(false);
         setItems([]);
         setNotes('');
         await fetchPurchases();
         await fetchSuppliers();
         customAlert({
           title: 'Compra Asentada',
-          message: 'Factura de compra asentada exitosamente. Stock y costo promedio ponderado actualizados.',
+          message: effectiveDeduct
+            ? 'Compra asentada, stock actualizado y efectivo descontado de tu Caja del Día.'
+            : 'Factura de compra asentada exitosamente. Stock y costo promedio ponderado actualizados.',
           variant: 'success',
         });
       } else {
@@ -444,7 +478,7 @@ export function PurchasesView() {
               className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold shadow-md transition-colors"
             >
               <Plus className="w-4 h-4" />
-              <span>Registrar Factura de Compra</span>
+              <span>{isAdmin ? 'Registrar Factura de Compra' : 'Registrar Compra de Caja'}</span>
             </button>
           ) : (
             <button
@@ -493,6 +527,15 @@ export function PurchasesView() {
       {/* ========================================================================= */}
       {activeTab === 'purchases' && (
         <div className="space-y-4">
+          {!isAdmin && (
+            <div className="p-3 rounded-xl bg-teal-500/10 border border-teal-500/30 text-xs text-teal-200 flex items-center gap-2">
+              <Lock className="w-4 h-4 text-teal-400 shrink-0" />
+              <span>
+                <strong>Vista de Compras de Caja:</strong> Estás viendo únicamente las compras que cargaste en efectivo desde tu Caja del Día. Las compras por transferencia o crédito de Dirección permanecen ocultas.
+              </span>
+            </div>
+          )}
+
           {/* Barra de Filtros y Búsqueda */}
           <div className="bg-card border border-card-border rounded-xl p-4 flex flex-col md:flex-row items-center justify-between gap-4">
             <div className="relative flex-1 w-full">
@@ -543,7 +586,14 @@ export function PurchasesView() {
                       return (
                         <tr key={p.id} className="hover:bg-muted/20 transition-colors">
                           <td className="py-3 px-4 font-bold text-foreground">{p.purchaseNumber}</td>
-                          <td className="py-3 px-4 text-accent font-bold">{p.invoiceNumber}</td>
+                          <td className="py-3 px-4 text-accent font-bold">
+                            <span>{p.invoiceNumber}</span>
+                            {p.withoutInvoice && (
+                              <span className="block mt-0.5 text-[9.5px] font-mono font-semibold text-amber-300">
+                                Sin Factura / Boleta
+                              </span>
+                            )}
+                          </td>
                           <td className="py-3 px-4 font-sans">
                             <p className="font-semibold text-foreground truncate max-w-xs">{p.supplierName}</p>
                             <p className="text-[10px] text-muted-foreground font-mono">{p.supplierRuc}</p>
@@ -896,14 +946,47 @@ export function PurchasesView() {
                 })()}
               </div>
 
+              {/* Tipo de comprobante: Con Factura vs Sin Factura / Boleta */}
+              <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#090d16] border border-card-border">
+                <span className="text-[11px] font-mono text-muted-foreground">
+                  Comprobante de Compra:
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setWithoutInvoice(false)}
+                    className={`px-2.5 py-1 rounded text-[11px] font-mono border transition-colors ${
+                      !withoutInvoice
+                        ? 'bg-primary/20 border-primary text-primary font-bold'
+                        : 'bg-card border-card-border text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    Con Factura Legal
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWithoutInvoice(true)}
+                    className={`px-2.5 py-1 rounded text-[11px] font-mono border transition-colors ${
+                      withoutInvoice
+                        ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 font-bold'
+                        : 'bg-card border-card-border text-muted-foreground hover:text-foreground'
+                    }`}
+                  >
+                    Boleta / Sin Factura
+                  </button>
+                </div>
+              </div>
+
               {/* Datos de Cabecera */}
               <div className="grid grid-cols-1 md:grid-cols-3 gap-3 p-3 rounded-lg bg-[#0d121c] border border-card-border">
                 <div>
-                  <label className="block text-[11px] font-mono text-muted-foreground mb-1">N° Factura Proveedor *</label>
+                  <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                    {withoutInvoice ? 'N° Boleta / Recibo (opcional)' : 'N° Factura Proveedor *'}
+                  </label>
                   <input
                     type="text"
-                    required
-                    placeholder="Ej: 001-002-0045612"
+                    required={!withoutInvoice}
+                    placeholder={withoutInvoice ? 'Opcional o dejar vacío' : 'Ej: 001-002-0045612'}
                     value={invoiceNumber}
                     onChange={(e) => setInvoiceNumber(e.target.value)}
                     onFocus={(e) => e.target.select()}
@@ -912,11 +995,13 @@ export function PurchasesView() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-mono text-muted-foreground mb-1">RUC del Proveedor *</label>
+                  <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                    {withoutInvoice ? 'RUC / C.I. (opcional)' : 'RUC del Proveedor *'}
+                  </label>
                   <input
                     type="text"
-                    required
-                    placeholder="Ej: 80000001-3"
+                    required={!withoutInvoice}
+                    placeholder={withoutInvoice ? 'Opcional (ej. Sin RUC)' : 'Ej: 80000001-3'}
                     value={supplierRuc}
                     onChange={(e) => setSupplierRuc(e.target.value)}
                     onFocus={(e) => e.target.select()}
@@ -925,11 +1010,13 @@ export function PurchasesView() {
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-mono text-muted-foreground mb-1">Razón Social *</label>
+                  <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                    {withoutInvoice ? 'Comercio / Lugar (opcional)' : 'Razón Social *'}
+                  </label>
                   <input
                     type="text"
-                    required
-                    placeholder="Ej: Industria Nacional del Cemento"
+                    required={!withoutInvoice}
+                    placeholder={withoutInvoice ? 'Ej: Ferretería vecina (opcional)' : 'Ej: Industria Nacional del Cemento'}
                     value={supplierName}
                     onChange={(e) => setSupplierName(e.target.value)}
                     onFocus={(e) => e.target.select()}
@@ -1092,28 +1179,55 @@ export function PurchasesView() {
                 <div className="p-3 rounded-lg bg-[#0d121c] border border-card-border font-mono space-y-2">
                   <div className="flex justify-between items-center text-muted-foreground text-[11px]">
                     <span>Condición de Pago:</span>
-                    <select
-                      value={paymentCondition}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setPaymentCondition(val);
-                        if (val !== 'CONTADO') {
-                          setDeductFromCashShift(false);
-                        } else {
-                          setDeductFromCashShift(Boolean(isCashShiftOpen && isShiftOwnedBySession));
-                        }
-                      }}
-                      className="bg-card border border-card-border rounded px-2 py-0.5 text-foreground text-xs"
-                    >
-                      <option value="CONTADO">Contado</option>
-                      <option value="CREDITO_15">Crédito 15 días</option>
-                      <option value="CREDITO_30">Crédito 30 días</option>
-                      <option value="CREDITO_45">Crédito 45 días</option>
-                      <option value="CREDITO_60">Crédito 60 días</option>
-                    </select>
+                    {isAdmin ? (
+                      <select
+                        value={paymentCondition}
+                        onChange={(e) => {
+                          const val = e.target.value;
+                          setPaymentCondition(val);
+                          if (val !== 'CONTADO') {
+                            setDeductFromCashShift(false);
+                          } else {
+                            setDeductFromCashShift(Boolean(isCashShiftOpen && isShiftOwnedBySession));
+                          }
+                        }}
+                        className="bg-card border border-card-border rounded px-2 py-0.5 text-foreground text-xs"
+                      >
+                        <option value="CONTADO">Contado</option>
+                        <option value="CREDITO_15">Crédito 15 días</option>
+                        <option value="CREDITO_30">Crédito 30 días</option>
+                        <option value="CREDITO_45">Crédito 45 días</option>
+                        <option value="CREDITO_60">Crédito 60 días</option>
+                      </select>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[11px] font-bold">
+                        <Lock className="w-3 h-3" />
+                        <span>Contado (Solo Caja)</span>
+                      </span>
+                    )}
                   </div>
 
-                  {paymentCondition === 'CONTADO' ? (
+                  {!isAdmin ? (
+                    <div className="pt-2 border-t border-card-border space-y-1.5">
+                      {isCashShiftOpen && isShiftOwnedBySession ? (
+                        <div className="p-2 rounded bg-emerald-500/10 border border-emerald-500/30 text-[10.5px] text-emerald-300 flex items-center gap-1.5 font-sans">
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                          <span>
+                            Se descontará en efectivo de <strong>tu Caja del Día abierta</strong> e ingresará directo al stock.
+                          </span>
+                        </div>
+                      ) : (
+                        <div className="p-2 rounded bg-red-500/10 border border-red-500/30 text-[10.5px] text-red-300 flex items-start gap-1.5 font-sans">
+                          <AlertTriangle className="w-3.5 h-3.5 text-red-400 shrink-0 mt-0.5" />
+                          <span>
+                            {isCashShiftOpen && !isShiftOwnedBySession
+                              ? `La caja abierta pertenece a ${shiftOwnerName || 'otro usuario'}. Solo podés cargar compras si tenés tu propia Caja abierta.`
+                              : 'Tu Caja del Día está cerrada. Abrí tu caja primero para poder cargar una compra en efectivo.'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  ) : paymentCondition === 'CONTADO' ? (
                     <div className="pt-2 border-t border-card-border space-y-1.5">
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[10.5px]">
                         <span className="text-foreground font-semibold flex items-center gap-1">
@@ -1172,7 +1286,7 @@ export function PurchasesView() {
                   )}
 
                   <div className="flex justify-between text-xs pt-1.5 border-t border-card-border text-foreground font-bold">
-                    <span>Total Factura Compra:</span>
+                    <span>Total Compra:</span>
                     <span className="text-emerald-400 text-sm">{formatCurrencyPYG(grandTotal)}</span>
                   </div>
                 </div>
@@ -1188,11 +1302,17 @@ export function PurchasesView() {
                 </button>
                 <button
                   type="submit"
-                  disabled={savingPurchase || items.length === 0}
+                  disabled={savingPurchase || items.length === 0 || (!isAdmin && !(isCashShiftOpen && isShiftOwnedBySession))}
                   className="px-5 py-2 rounded-lg bg-primary hover:bg-primary-hover text-white text-xs font-semibold flex items-center gap-2 shadow-md disabled:opacity-50"
                 >
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>{savingPurchase ? 'Guardando Entrada...' : 'Asentar Factura en Kardex'}</span>
+                  <span>
+                    {savingPurchase
+                      ? 'Guardando Entrada...'
+                      : !isAdmin
+                      ? 'Asentar Compra y Descontar de Caja'
+                      : 'Asentar Factura en Kardex'}
+                  </span>
                 </button>
               </div>
             </form>
@@ -1395,7 +1515,10 @@ export function PurchasesView() {
             <div className="flex items-center justify-between border-b border-card-border pb-3">
               <div>
                 <h3 className="text-sm font-bold text-foreground">Comprobante Interno: {selectedPurchase.purchaseNumber}</h3>
-                <p className="text-[11px] text-muted-foreground font-mono">Factura Proveedor: {selectedPurchase.invoiceNumber}</p>
+                <p className="text-[11px] text-muted-foreground font-mono">
+                  Comprobante: {selectedPurchase.invoiceNumber}
+                  {selectedPurchase.withoutInvoice ? ' (Boleta / Sin Factura)' : ''}
+                </p>
               </div>
               <button
                 type="button"

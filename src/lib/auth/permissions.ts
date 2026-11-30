@@ -46,8 +46,8 @@ export const ROLE_DEFINITIONS: Record<SystemRole, RoleConfig> = {
     label: 'Administración Operativa (Fátima)',
     badgeColor: 'text-teal-400 border-teal-500/30',
     badgeBg: 'bg-teal-500/10',
-    description: 'Carga de productos, facturas, notas de pedido, recibos y nómina de personal. Precios protegidos por código.',
-    allowedModules: ['dashboard', 'inventory', 'billing', 'shifts', 'scheduled', 'hr', 'fleet'],
+    description: 'Carga de productos, compras chicas desde su caja, facturas, notas de pedido, recibos y nómina de personal. Precios protegidos por código.',
+    allowedModules: ['dashboard', 'inventory', 'purchases', 'billing', 'shifts', 'scheduled', 'hr', 'fleet'],
   },
   CASHIER: {
     label: 'Cajero de Mostrador',

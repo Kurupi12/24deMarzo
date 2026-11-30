@@ -7,15 +7,21 @@ import { AppError } from '@/shared/errors/app-error';
 
 export const dynamic = 'force-dynamic';
 
+function isAdminRole(role?: string | null): boolean {
+  return role === 'SUPER_ADMIN' || role === 'ADMIN';
+}
+
 function parsePurchaseAudit(notes: string | null) {
   const raw = notes || '';
   const userMatch = raw.match(/\[USER:([^\]]+)\]/);
   const cashMatch = raw.match(/\[CASH_MOV:([^\]]+)\]/);
   const termMatch = raw.match(/\[PLAZO:([^\]]+)\]/);
+  const withoutInvoice = raw.includes('[SIN_FACTURA]');
   const cleanNotes = raw
     .replace(/\[CASH_MOV:[^\]]+\]/g, '')
     .replace(/\[USER:[^\]]+\]/g, '')
     .replace(/\[PLAZO:[^\]]+\]/g, '')
+    .replace(/\[SIN_FACTURA\]/g, '')
     .replace(/\[FUERA_DE_CAJA\]/g, '')
     .replace(/\[CREDITO_PROVEEDOR\]/g, '')
     .replace(/Descontado de Caja(?:\s*\([^)]+\))?/gi, '')
@@ -28,27 +34,48 @@ function parsePurchaseAudit(notes: string | null) {
     recordedBy: userMatch?.[1]?.trim() || null,
     paidFromCashShift: Boolean(cashMatch?.[1]),
     creditLabel: termMatch?.[1]?.trim() || null,
+    withoutInvoice,
     cleanNotes: cleanNotes || null,
   };
 }
 
 export async function GET(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser) {
+      return NextResponse.json(
+        createErrorResponse('Sesión requerida para consultar compras', 'UNAUTHORIZED'),
+        { status: 401 }
+      );
+    }
+
+    const isAdmin = isAdminRole(sessionUser.role);
     const { searchParams } = new URL(req.url);
     const search = searchParams.get('search') || undefined;
     const page = Number(searchParams.get('page')) || 1;
     const limit = Number(searchParams.get('limit')) || 20;
     const skip = (page - 1) * limit;
 
-    const where: any = {};
-    if (search) {
-      where.OR = [
-        { purchaseNumber: { contains: search, mode: 'insensitive' } },
-        { invoiceNumber: { contains: search, mode: 'insensitive' } },
-        { supplierName: { contains: search, mode: 'insensitive' } },
-        { supplierRuc: { contains: search, mode: 'insensitive' } },
-      ];
+    const andConditions: any[] = [];
+
+    // Usuarios no-Dirección (ej. Fátima) solo ven sus propias compras descontadas de su caja
+    if (!isAdmin) {
+      andConditions.push({ userId: sessionUser.id });
+      andConditions.push({ notes: { contains: '[CASH_MOV:' } });
     }
+
+    if (search) {
+      andConditions.push({
+        OR: [
+          { purchaseNumber: { contains: search, mode: 'insensitive' } },
+          { invoiceNumber: { contains: search, mode: 'insensitive' } },
+          { supplierName: { contains: search, mode: 'insensitive' } },
+          { supplierRuc: { contains: search, mode: 'insensitive' } },
+        ],
+      });
+    }
+
+    const where: any = andConditions.length > 0 ? { AND: andConditions } : {};
 
     const [total, items] = await Promise.all([
       prisma.purchase.count({ where }),
@@ -96,6 +123,15 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser) {
+      return NextResponse.json(
+        createErrorResponse('Sesión requerida para registrar compras', 'UNAUTHORIZED'),
+        { status: 401 }
+      );
+    }
+
+    const isAdmin = isAdminRole(sessionUser.role);
     const body = await req.json();
     const {
       invoiceNumber,
@@ -103,15 +139,44 @@ export async function POST(req: NextRequest) {
       supplierName,
       paymentCondition = 'CONTADO',
       deductFromCashShift = false,
+      withoutInvoice = false,
       items,
       notes,
     } = body;
 
-    if (!invoiceNumber || !supplierRuc || !supplierName || !items || !Array.isArray(items) || items.length === 0) {
+    const isMinorPurchase = Boolean(withoutInvoice);
+
+    if (!items || !Array.isArray(items) || items.length === 0) {
       return NextResponse.json(
-        createErrorResponse('Factura, RUC, Proveedor e ítems son obligatorios', 'VALIDATION_ERROR'),
+        createErrorResponse('Debe agregar al menos un producto o material.', 'VALIDATION_ERROR'),
         { status: 422 }
       );
+    }
+
+    if (!isMinorPurchase && (!invoiceNumber?.trim() || !supplierRuc?.trim() || !supplierName?.trim())) {
+      return NextResponse.json(
+        createErrorResponse('Factura, RUC y Razón Social son obligatorios (o marque Sin Factura / Boleta).', 'VALIDATION_ERROR'),
+        { status: 422 }
+      );
+    }
+
+    const rawCondition = String(paymentCondition || 'CONTADO').trim().toUpperCase();
+
+    // Candado estricto para usuarios no-Dirección (ej. Fátima):
+    // Solo puede cargar compras al CONTADO pagadas en efectivo desde su Caja del Día abierta.
+    if (!isAdmin) {
+      if (rawCondition !== 'CONTADO') {
+        return NextResponse.json(
+          createErrorResponse('Solo Dirección puede registrar compras a crédito.', 'FORBIDDEN'),
+          { status: 403 }
+        );
+      }
+      if (!deductFromCashShift) {
+        return NextResponse.json(
+          createErrorResponse('Solo Dirección puede cargar compras fuera de caja o por transferencia. Tu compra debe descontarse de tu Caja del Día.', 'FORBIDDEN'),
+          { status: 403 }
+        );
+      }
     }
 
     // Calcular totales
@@ -124,7 +189,7 @@ export async function POST(req: NextRequest) {
       const subtotal = qty * unitCost;
       const vatRate = item.vatRate || 'IVA_10';
       const itemVat = vatRate === 'IVA_10' ? Math.round(subtotal / 11) : vatRate === 'IVA_5' ? Math.round(subtotal / 21) : 0;
-      
+
       grandTotal += subtotal;
       vatAmount += itemVat;
 
@@ -137,18 +202,20 @@ export async function POST(req: NextRequest) {
       };
     });
 
-    // Identificar usuario real de la sesión (o fallback si no hay sesión)
-    const sessionUser = await getSessionUser();
-    const fallbackHeaderUserId = req.headers.get('x-user-id');
-    const resolvedActor = (sessionUser?.id || fallbackHeaderUserId)
-      ? await prisma.user.findUnique({
-          where: { id: (sessionUser?.id || fallbackHeaderUserId)! },
-          select: { id: true, name: true },
-        })
-      : await prisma.user.findFirst({ select: { id: true, name: true } });
+    if (!isAdmin && grandTotal <= 0) {
+      return NextResponse.json(
+        createErrorResponse('El monto total de la compra en efectivo debe ser mayor a cero.', 'VALIDATION_ERROR'),
+        { status: 422 }
+      );
+    }
 
-    const userId = resolvedActor?.id || sessionUser?.id || 'system-admin';
-    const actorName = resolvedActor?.name || sessionUser?.name || 'Operador';
+    const resolvedActor = await prisma.user.findUnique({
+      where: { id: sessionUser.id },
+      select: { id: true, name: true },
+    });
+
+    const userId = resolvedActor?.id || sessionUser.id;
+    const actorName = resolvedActor?.name || sessionUser.name || 'Operador';
     const actorTag = `[USER:${actorName}]`;
 
     // Generar correlativo de compra: COM-0001
@@ -163,6 +230,11 @@ export async function POST(req: NextRequest) {
     }
     const purchaseNumber = `COM-${seq.toString().padStart(5, '0')}`;
 
+    const resolvedInvoiceNumber = String(invoiceNumber || '').trim() || `S/F-${purchaseNumber}`;
+    const resolvedSupplierName = String(supplierName || '').trim() || 'Compra Menor en Efectivo';
+    const rawRuc = String(supplierRuc || '').trim();
+    const resolvedSupplierRuc = rawRuc || 'SIN-RUC';
+
     // Transacción atómica en Neon
     const result = await prisma.$transaction(
       async (tx) => {
@@ -173,19 +245,17 @@ export async function POST(req: NextRequest) {
           throw new Error('No se encontró un depósito activo para ingresar mercadería.');
         }
 
-        // Upsert o vincular proveedor en el maestro
+        // Upsert o vincular proveedor en el maestro (sin sobreescribir el genérico SIN-RUC)
         const supplierRecord = await tx.supplier.upsert({
-          where: { ruc: supplierRuc.trim() },
-          update: { name: supplierName.trim() },
+          where: { ruc: resolvedSupplierRuc },
+          update: resolvedSupplierRuc === 'SIN-RUC' ? {} : { name: resolvedSupplierName },
           create: {
-            ruc: supplierRuc.trim(),
-            name: supplierName.trim(),
+            ruc: resolvedSupplierRuc,
+            name: resolvedSupplierRuc === 'SIN-RUC' ? 'Compras Menores / Sin RUC' : resolvedSupplierName,
           },
         });
 
         // 1. Normalizar condición al enum PaymentCondition ('CONTADO' | 'CREDITO' | 'A_CUENTA')
-        // y si paga al CONTADO desde Caja del Día, registrar egreso validando dueño del turno abierto
-        const rawCondition = String(paymentCondition || 'CONTADO').trim().toUpperCase();
         const dbPaymentCondition: 'CONTADO' | 'CREDITO' | 'A_CUENTA' =
           rawCondition === 'CONTADO'
             ? 'CONTADO'
@@ -209,9 +279,9 @@ export async function POST(req: NextRequest) {
             type: 'EXPENSE_OPERATION',
             category: 'COMPRA_PROVEEDOR',
             amount: grandTotal,
-            description: `Compra ${purchaseNumber} (${supplierName.trim()}) - Fact. ${invoiceNumber.trim()} [Por: ${actorName}]`,
-            beneficiary: supplierName.trim(),
-            receiptNo: invoiceNumber.trim(),
+            description: `Compra ${purchaseNumber} (${resolvedSupplierName}) - Comp. ${resolvedInvoiceNumber} [Por: ${actorName}]`,
+            beneficiary: resolvedSupplierName,
+            receiptNo: resolvedInvoiceNumber,
             expectedUserId: userId,
             enforceShiftOwner: true,
           });
@@ -220,16 +290,18 @@ export async function POST(req: NextRequest) {
           }
         }
 
-        const finalNotes = [notes ? notes.trim() : null, cashNote].filter(Boolean).join(' — ') || null;
+        const minorTag = isMinorPurchase ? '[SIN_FACTURA]' : null;
+        const finalNotes =
+          [notes ? notes.trim() : null, minorTag, cashNote].filter(Boolean).join(' — ') || null;
 
         // 2. Crear comprobante de compra
         const purchase = await tx.purchase.create({
           data: {
             purchaseNumber,
-            invoiceNumber: invoiceNumber.trim(),
+            invoiceNumber: resolvedInvoiceNumber,
             supplierId: supplierRecord.id,
-            supplierRuc: supplierRuc.trim(),
-            supplierName: supplierName.trim(),
+            supplierRuc: resolvedSupplierRuc,
+            supplierName: resolvedSupplierName,
             paymentCondition: dbPaymentCondition,
             subtotal: grandTotal - vatAmount,
             vatAmount,
@@ -252,7 +324,7 @@ export async function POST(req: NextRequest) {
           },
         });
 
-        // 2. Incrementar stock en almacén, actualizar costo y registrar Kardex en lote
+        // 3. Incrementar stock en almacén, actualizar costo (PPP) y registrar Kardex
         const productIds = validatedItems.map((i) => i.productId);
         const [stockItems, currentProducts] = await Promise.all([
           tx.stockItem.findMany({
@@ -291,27 +363,22 @@ export async function POST(req: NextRequest) {
             });
           }
 
-          // Obtener costo actual del producto antes de la compra para cálculo de PPP
           const currentProduct = productMap.get(item.productId);
           const prevCost = Number(currentProduct?.costPrice || 0);
           let weightedCost = item.unitCost;
 
           if (prevStock > 0 && prevCost > 0) {
-            // Fórmula oficial de Precio Promedio Ponderado (PPP):
-            // [(Stock_Previo * Costo_Previo) + (Cantidad_Comprada * Costo_Nuevo)] / (Stock_Previo + Cantidad_Comprada)
             const totalPrevValue = prevStock * prevCost;
             const totalNewValue = item.quantity * item.unitCost;
             const totalUnits = prevStock + item.quantity;
             weightedCost = Math.round((totalPrevValue + totalNewValue) / totalUnits);
           }
 
-          // Actualizar costo del producto con el Precio Promedio Ponderado (PPP)
           await tx.product.update({
             where: { id: item.productId },
             data: { costPrice: weightedCost },
           });
 
-          // Kardex Entrada con detalle del lote y nuevo PPP
           await tx.stockMovement.create({
             data: {
               movementType: 'IN_PURCHASE',
@@ -322,7 +389,7 @@ export async function POST(req: NextRequest) {
               totalCost: item.subtotal,
               previousStock: prevStock,
               newStock,
-              referenceType: 'FACTURA_COMPRA',
+              referenceType: isMinorPurchase ? 'COMPRA_CAJA_MENOR' : 'FACTURA_COMPRA',
               referenceId: purchase.invoiceNumber,
               notes: `Entrada compra a ${purchase.supplierName} (${purchase.purchaseNumber}) - Costo lote: Gs. ${item.unitCost.toLocaleString('es-PY')} | Nuevo PPP: Gs. ${weightedCost.toLocaleString('es-PY')}`,
               userId,
@@ -352,4 +419,3 @@ export async function POST(req: NextRequest) {
     );
   }
 }
-

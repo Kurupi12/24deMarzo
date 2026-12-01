@@ -25,6 +25,9 @@ import {
   Loader2,
   Trash2,
   RotateCcw,
+  ChevronDown,
+  ChevronUp,
+  History,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
@@ -78,6 +81,7 @@ export function CustomerAccountsPanel({
   const [selectedRuc, setSelectedRuc] = useState<string | null>(null);
   const [selectedDetail, setSelectedDetail] = useState<any | null>(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [showSettledHistory, setShowSettledHistory] = useState(false);
 
   // Modal: Anular / Eliminar Pedido en Libreta (habilitado para todo mostrador, con auditoría)
   const [orderToCancel, setOrderToCancel] = useState<any | null>(null);
@@ -196,6 +200,7 @@ export function CustomerAccountsPanel({
 
   const fetchDetail = async (ruc: string) => {
     setSelectedRuc(ruc);
+    setShowSettledHistory(accountFilter === 'settled');
     setLoadingDetail(true);
     try {
       const res = await fetch(`/api/v1/billing/customer-accounts?ruc=${encodeURIComponent(ruc)}`);
@@ -870,104 +875,226 @@ export function CustomerAccountsPanel({
                   </div>
                 </div>
 
-                {/* Movimientos Históricos Tipo Extracto */}
-                <div className="space-y-2">
-                  <h4 className="text-xs font-mono uppercase font-semibold text-muted-foreground">
-                    Historial de Despachos y Entregas de Dinero
-                  </h4>
+                {/* Deuda Activa Pendiente vs Historial ya Saldado */}
+                {(() => {
+                  const pendingOrders: any[] = selectedDetail.pendingOrders ?? selectedDetail.orders ?? [];
+                  const settledOrders: any[] = selectedDetail.settledOrders ?? [];
+                  const paymentsList: any[] = selectedDetail.payments ?? [];
 
-                  <div className="border border-card-border rounded-lg overflow-hidden text-xs">
-                    <table className="w-full text-left">
-                      <thead className="bg-[#0d121c] text-[10px] font-mono uppercase text-muted-foreground border-b border-card-border">
-                        <tr>
-                          <th className="py-2 px-3">Fecha</th>
-                          <th className="py-2 px-3">Concepto / Comprobante</th>
-                          <th className="py-2 px-3 text-right">Debe (Retiros)</th>
-                          <th className="py-2 px-3 text-right">Haber (Pagos)</th>
-                          <th className="py-2 px-3 text-center">Acción</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-card-border font-mono text-[11px]">
-                        {/* Órdenes de Entrega */}
-                        {selectedDetail.orders?.map((ord: any) => (
-                          <tr key={ord.id} className="hover:bg-muted/10">
-                            <td className="py-2 px-3 text-muted-foreground">
-                              {new Date(ord.createdAt).toLocaleDateString('es-PY')}
-                            </td>
-                            <td className="py-2 px-3">
-                              <span className="font-bold text-foreground flex items-center gap-1">
-                                <ArrowUpRight className="w-3 h-3 text-amber-400" />
-                                {ord.saleNumber}
-                              </span>
-                              <span className="text-[10px] text-sky-300/90 block font-sans">
-                                Obra: {getOrderProjectLabel(ord)}
-                              </span>
-                              <span className="text-[10px] text-muted-foreground block font-sans">
-                                {ord.items?.length || 0} ítems &bull; {ord.invoice ? 'Facturado SIFEN' : 'Orden sin facturar'}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3 text-right font-bold text-amber-400">
-                              {formatCurrencyPYG(Number(ord.grandTotal))}
-                            </td>
-                            <td className="py-2 px-3 text-right text-muted-foreground">-</td>
-                            <td className="py-2 px-3 text-center">
-                              <div className="flex items-center justify-center gap-2">
-                                <button
-                                  type="button"
-                                  onClick={() => onViewInvoice(ord)}
-                                  className="text-[10px] text-primary hover:underline"
-                                >
-                                  Ver Orden
-                                </button>
-                                {!ord.invoice && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setOrderToCancel(ord);
-                                      setCancelReason('');
-                                    }}
-                                    className="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/30 text-red-400 border border-red-500/30 text-[10px] font-semibold flex items-center gap-1 transition-colors"
-                                    title="Anular pedido de libreta y devolver productos al stock"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                    <span>Anular</span>
-                                  </button>
-                                )}
-                              </div>
-                            </td>
-                          </tr>
-                        ))}
+                  return (
+                    <div className="space-y-4">
+                      {/* Bloque 1: Solo Pedidos Activos Pendientes de Cobro */}
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between gap-2">
+                          <h4 className="text-xs font-mono uppercase font-semibold text-amber-300 flex items-center gap-1.5">
+                            <Clock className="w-3.5 h-3.5 text-amber-400" />
+                            <span>Pendiente de Cobro Actual ({pendingOrders.length})</span>
+                          </h4>
+                          {settledOrders.length > 0 && (
+                            <span className="text-[10px] font-mono text-emerald-400">
+                              {settledOrders.length} orden(es) ya saldada(s) archivada(s) en historial
+                            </span>
+                          )}
+                        </div>
 
-                        {/* Pagos / Entregas de Viernes */}
-                        {selectedDetail.payments?.map((pay: any) => (
-                          <tr key={pay.id} className="bg-emerald-500/5 hover:bg-emerald-500/10">
-                            <td className="py-2 px-3 text-muted-foreground">
-                              {new Date(pay.createdAt).toLocaleDateString('es-PY')}
-                            </td>
-                            <td className="py-2 px-3">
-                              <span className="font-bold text-emerald-400 flex items-center gap-1">
-                                <ArrowDownLeft className="w-3 h-3 text-emerald-400" />
-                                Pago a Cuenta &bull; {pay.receiptNumber}
+                        {pendingOrders.length === 0 ? (
+                          <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                            <span>Sin pedidos pendientes de pago. Toda la cuenta se encuentra saldada en el historial inferior.</span>
+                          </div>
+                        ) : (
+                          <div className="border border-card-border rounded-lg overflow-hidden text-xs">
+                            <table className="w-full text-left">
+                              <thead className="bg-[#0d121c] text-[10px] font-mono uppercase text-muted-foreground border-b border-card-border">
+                                <tr>
+                                  <th className="py-2 px-3">Fecha</th>
+                                  <th className="py-2 px-3">Pedido / Obra</th>
+                                  <th className="py-2 px-3 text-right">Pendiente</th>
+                                  <th className="py-2 px-3 text-center">Acción</th>
+                                </tr>
+                              </thead>
+                              <tbody className="divide-y divide-card-border font-mono text-[11px]">
+                                {pendingOrders.map((ord: any) => {
+                                  const covered = Number(ord.coveredAmount || 0);
+                                  const remaining =
+                                    ord.remainingAmount !== undefined
+                                      ? Number(ord.remainingAmount)
+                                      : Number(ord.grandTotal);
+                                  return (
+                                    <tr key={ord.id} className="hover:bg-muted/10">
+                                      <td className="py-2 px-3 text-muted-foreground">
+                                        {new Date(ord.createdAt).toLocaleDateString('es-PY')}
+                                      </td>
+                                      <td className="py-2 px-3">
+                                        <span className="font-bold text-foreground flex items-center gap-1">
+                                          <ArrowUpRight className="w-3 h-3 text-amber-400" />
+                                          {ord.saleNumber}
+                                        </span>
+                                        <span className="text-[10px] text-sky-300/90 block font-sans">
+                                          Obra: {getOrderProjectLabel(ord)}
+                                        </span>
+                                        <span className="text-[10px] text-muted-foreground block font-sans">
+                                          {ord.items?.length || 0} ítems &bull;{' '}
+                                          {ord.invoice ? 'Facturado SIFEN' : 'Orden sin facturar'}
+                                        </span>
+                                        {covered > 0 && (
+                                          <span className="text-[10px] text-emerald-400 block font-mono mt-0.5">
+                                            Abono aplicado: {formatCurrencyPYG(covered)} de{' '}
+                                            {formatCurrencyPYG(Number(ord.grandTotal))}
+                                          </span>
+                                        )}
+                                      </td>
+                                      <td className="py-2 px-3 text-right font-bold text-amber-400">
+                                        {formatCurrencyPYG(remaining)}
+                                      </td>
+                                      <td className="py-2 px-3 text-center">
+                                        <div className="flex items-center justify-center gap-2">
+                                          <button
+                                            type="button"
+                                            onClick={() => onViewInvoice(ord)}
+                                            className="text-[10px] text-primary hover:underline"
+                                          >
+                                            Ver Orden
+                                          </button>
+                                          {!ord.invoice && (
+                                            <button
+                                              type="button"
+                                              onClick={() => {
+                                                setOrderToCancel(ord);
+                                                setCancelReason('');
+                                              }}
+                                              className="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/30 text-red-400 border border-red-500/30 text-[10px] font-semibold flex items-center gap-1 transition-colors"
+                                              title="Anular pedido de libreta y devolver productos al stock"
+                                            >
+                                              <Trash2 className="w-3 h-3" />
+                                              <span>Anular</span>
+                                            </button>
+                                          )}
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Bloque 2: Historial ya Saldado & Recibos de Pago (desplegable) */}
+                      {(settledOrders.length > 0 || paymentsList.length > 0) && (
+                        <div className="border border-card-border rounded-lg overflow-hidden bg-[#0b0e14]/60">
+                          <button
+                            type="button"
+                            onClick={() => setShowSettledHistory((v) => !v)}
+                            className="w-full px-3.5 py-2.5 bg-[#0d121c] hover:bg-[#121a28] flex items-center justify-between gap-2 text-xs font-mono transition-colors"
+                          >
+                            <span className="flex items-center gap-2 text-muted-foreground font-semibold">
+                              <History className="w-3.5 h-3.5 text-emerald-400" />
+                              <span>Historial ya Saldado & Pagos</span>
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                                {settledOrders.length} orden(es) saldada(s) &bull; {paymentsList.length} pago(s)
                               </span>
-                              <span className="text-[10px] text-muted-foreground block font-sans">
-                                {pay.paymentMethod.replace(/_/g, ' ')}
-                                {pay.paymentReference ? ` (Ref: ${pay.paymentReference})` : ''}
-                                {pay.notes ? ` - "${pay.notes}"` : ''}
-                              </span>
-                            </td>
-                            <td className="py-2 px-3 text-right text-muted-foreground">-</td>
-                            <td className="py-2 px-3 text-right font-bold text-emerald-400">
-                              {formatCurrencyPYG(Number(pay.amount))}
-                            </td>
-                            <td className="py-2 px-3 text-center text-muted-foreground text-[10px]">
-                              Recibo
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
+                            </span>
+                            {showSettledHistory ? (
+                              <ChevronUp className="w-4 h-4 text-muted-foreground" />
+                            ) : (
+                              <ChevronDown className="w-4 h-4 text-muted-foreground" />
+                            )}
+                          </button>
+
+                          {showSettledHistory && (
+                            <div className="border-t border-card-border overflow-x-auto text-xs">
+                              <table className="w-full text-left">
+                                <thead className="bg-[#090d16] text-[10px] font-mono uppercase text-muted-foreground border-b border-card-border">
+                                  <tr>
+                                    <th className="py-2 px-3">Fecha</th>
+                                    <th className="py-2 px-3">Concepto / Comprobante</th>
+                                    <th className="py-2 px-3 text-right">Debe (Saldado)</th>
+                                    <th className="py-2 px-3 text-right">Haber (Pagos)</th>
+                                    <th className="py-2 px-3 text-center">Acción</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-card-border font-mono text-[11px]">
+                                  {settledOrders.map((ord: any) => (
+                                    <tr key={`settled-${ord.id}`} className="hover:bg-muted/10 opacity-85">
+                                      <td className="py-2 px-3 text-muted-foreground">
+                                        {new Date(ord.createdAt).toLocaleDateString('es-PY')}
+                                      </td>
+                                      <td className="py-2 px-3">
+                                        <div className="flex items-center gap-1.5 flex-wrap">
+                                          <span className="font-bold text-foreground flex items-center gap-1">
+                                            <ArrowUpRight className="w-3 h-3 text-emerald-400" />
+                                            {ord.saleNumber}
+                                          </span>
+                                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                                            SALDADO
+                                          </span>
+                                        </div>
+                                        <span className="text-[10px] text-sky-300/80 block font-sans">
+                                          Obra: {getOrderProjectLabel(ord)}
+                                        </span>
+                                        <span className="text-[10px] text-muted-foreground block font-sans">
+                                          {ord.items?.length || 0} ítems &bull;{' '}
+                                          {ord.invoice ? 'Facturado SIFEN' : 'Orden sin facturar'}
+                                        </span>
+                                      </td>
+                                      <td className="py-2 px-3 text-right font-semibold text-muted-foreground">
+                                        {formatCurrencyPYG(Number(ord.grandTotal))}
+                                      </td>
+                                      <td className="py-2 px-3 text-right text-muted-foreground">-</td>
+                                      <td className="py-2 px-3 text-center">
+                                        <button
+                                          type="button"
+                                          onClick={() => onViewInvoice(ord)}
+                                          className="text-[10px] text-primary hover:underline"
+                                        >
+                                          Ver Orden
+                                        </button>
+                                      </td>
+                                    </tr>
+                                  ))}
+
+                                  {paymentsList.map((pay: any) => {
+                                    const isFullPaymentNote =
+                                      String(pay.notes || '').toLowerCase().includes('pago total') ||
+                                      String(pay.notes || '').toLowerCase().includes('saldado');
+                                    return (
+                                      <tr key={pay.id} className="bg-emerald-500/5 hover:bg-emerald-500/10">
+                                        <td className="py-2 px-3 text-muted-foreground">
+                                          {new Date(pay.createdAt).toLocaleDateString('es-PY')}
+                                        </td>
+                                        <td className="py-2 px-3">
+                                          <span className="font-bold text-emerald-400 flex items-center gap-1">
+                                            <ArrowDownLeft className="w-3 h-3 text-emerald-400" />
+                                            {isFullPaymentNote ? 'Pago Total / Saldado' : 'Abono a Cuenta'} &bull;{' '}
+                                            {pay.receiptNumber}
+                                          </span>
+                                          <span className="text-[10px] text-muted-foreground block font-sans">
+                                            {pay.paymentMethod.replace(/_/g, ' ')}
+                                            {pay.paymentReference ? ` (Ref: ${pay.paymentReference})` : ''}
+                                            {pay.notes ? ` - "${pay.notes}"` : ''}
+                                          </span>
+                                        </td>
+                                        <td className="py-2 px-3 text-right text-muted-foreground">-</td>
+                                        <td className="py-2 px-3 text-right font-bold text-emerald-400">
+                                          {formatCurrencyPYG(Number(pay.amount))}
+                                        </td>
+                                        <td className="py-2 px-3 text-center text-muted-foreground text-[10px]">
+                                          Recibo
+                                        </td>
+                                      </tr>
+                                    );
+                                  })}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
               </>
             ) : null}
           </div>

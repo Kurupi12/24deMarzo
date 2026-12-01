@@ -39,6 +39,38 @@ export async function GET(req: NextRequest) {
       const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
       const currentBalance = totalDelivered - totalPaid;
 
+      // Asignación cronológica FIFO: los pagos cubren primero los pedidos más antiguos.
+      // Así las órdenes ya 100% saldadas pasan a historial aunque el cliente saque nuevos pedidos luego.
+      let remainingPool = totalPaid;
+      const ordersChrono = [...orders].sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+      const pendingOrdersAsc: any[] = [];
+      const settledOrdersAsc: any[] = [];
+
+      for (const ord of ordersChrono) {
+        const orderTotal = Number(ord.grandTotal || 0);
+        const coveredAmount = Math.min(orderTotal, Math.max(0, remainingPool));
+        remainingPool = Math.max(0, remainingPool - coveredAmount);
+        const remainingAmount = Math.max(0, orderTotal - coveredAmount);
+
+        const enriched = {
+          ...ord,
+          coveredAmount,
+          remainingAmount,
+          isSettled: remainingAmount <= 0,
+        };
+
+        if (remainingAmount <= 0) {
+          settledOrdersAsc.push(enriched);
+        } else {
+          pendingOrdersAsc.push(enriched);
+        }
+      }
+
+      const pendingOrders = [...pendingOrdersAsc].reverse();
+      const settledOrders = [...settledOrdersAsc].reverse();
+
       return NextResponse.json(
         createSuccessResponse({
           customer: customer || { name: orders[0]?.customerName || 'Cliente', ruc },
@@ -46,6 +78,8 @@ export async function GET(req: NextRequest) {
           totalPaid,
           currentBalance,
           orders,
+          pendingOrders,
+          settledOrders,
           payments,
         })
       );

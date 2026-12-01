@@ -73,6 +73,7 @@ export function PosTerminal({
   const productDropdownRef = useRef<HTMLDivElement>(null);
   const productAbortRef = useRef<AbortController | null>(null);
   const isSubmittingOrderRef = useRef(false);
+  const [sourceQuotationId, setSourceQuotationId] = useState<string | null>(null);
   const [cart, setCart] = useState<any[]>([]);
   
   // Cliente & Facturación (comienza limpio; si se deja vacío usa Consumidor Final o genera código interno OC-)
@@ -194,6 +195,7 @@ export function PosTerminal({
   // Cargar presupuesto convertido al carrito del POS
   useEffect(() => {
     if (initialQuotation) {
+      setSourceQuotationId(initialQuotation.id || null);
       setDocType('TICKET');
       setCustomerName(initialQuotation.customerName || 'Sin Nombre (Consumidor Final)');
       setCustomerRuc(initialQuotation.customerRuc || '44444401-7');
@@ -516,6 +518,7 @@ export function PosTerminal({
     setSecondaryDriverId('');
     setSecondaryVehiclePlate('');
     setSecondaryHelperIds([]);
+    setSourceQuotationId(null);
   }, [vehicles]);
 
   const validateBeforeOrder = (): boolean => {
@@ -626,6 +629,15 @@ export function PosTerminal({
       });
       const data = await res.json();
       if (data.success) {
+        // Si esta venta provino de un Presupuesto guardado, eliminarlo de Presupuestos pendientes
+        const convertedFromId = !isQuotation ? sourceQuotationId : null;
+        if (convertedFromId) {
+          try {
+            await fetch(`/api/v1/billing/sales/${convertedFromId}`, { method: 'DELETE' });
+          } catch {
+            // No bloquear la venta ya procesada si falla la limpieza del borrador
+          }
+        }
         // Limpiar TODO el formulario (incluidos datos del cliente) al procesar la orden
         resetPosForm();
         fetchCustomersList('');

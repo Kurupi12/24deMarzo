@@ -33,6 +33,7 @@ import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 import { downloadElementAsPdf, openWhatsAppShareWindow } from '@/shared/utils/pdf-export';
 import { AccountStatementA4, getOrderProjectLabel } from './account-statement-a4';
+import { PaymentReceiptModal, LibretaPaymentReceiptItem } from './payment-receipt-a4';
 
 interface CustomerAccountSummary {
   customerRuc: string;
@@ -113,6 +114,15 @@ export function CustomerAccountsPanel({
   const [settleBalanceOnInvoice, setSettleBalanceOnInvoice] = useState(true);
   const [submittingInvoice, setSubmittingInvoice] = useState(false);
   const [exportingAccountPdf, setExportingAccountPdf] = useState(false);
+
+  // Modal: Recibo de Dinero (PDF / WhatsApp / Imprimir) de pagos en Libreta
+  const [receiptModalState, setReceiptModalState] = useState<{
+    payment: LibretaPaymentReceiptItem;
+    customerAddress?: string | null;
+    customerPhone?: string | null;
+    remainingBalanceAfter?: number | null;
+    justCreated?: boolean;
+  } | null>(null);
 
   const handleDownloadStatementPdf = async (alsoWhatsApp = false) => {
     if (!selectedDetail?.customer) return;
@@ -312,22 +322,37 @@ export function CustomerAccountsPanel({
       });
       const data = await res.json();
       if (data.success) {
-        const remainingAfter = (paymentCustomer.currentBalance || 0) - Number(paymentAmount);
+        const remainingAfter = Math.max(0, (paymentCustomer.currentBalance || 0) - Number(paymentAmount));
+        const createdPayment: LibretaPaymentReceiptItem | undefined = data.data;
+        const prevCustomerAddress = selectedDetail?.customer?.address || null;
+        const prevCustomerPhone = selectedDetail?.customer?.phone || null;
+
         setShowPaymentModal(false);
-        customAlert({
-          title: remainingAfter <= 0 ? 'Cuenta Saldada (Sin Factura)' : 'Abono Registrado con Éxito',
-          message:
-            remainingAfter <= 0
-              ? `Se registró el pago total de ${formatCurrencyPYG(Number(paymentAmount))} para ${paymentCustomer.name}. La cuenta quedó en ₲ 0 y salió de la lista de libretas pendientes.`
-              : `Se registró el abono de ${formatCurrencyPYG(Number(paymentAmount))} para ${paymentCustomer.name}. Ingresó a la caja activa del día.`,
-          variant: 'success',
-        });
         await fetchAccounts();
         if (remainingAfter <= 0 && accountFilter === 'pending') {
           setSelectedRuc(null);
           setSelectedDetail(null);
         } else if (selectedRuc) {
           fetchDetail(selectedRuc);
+        }
+
+        if (createdPayment) {
+          setReceiptModalState({
+            payment: createdPayment,
+            customerAddress: prevCustomerAddress,
+            customerPhone: prevCustomerPhone,
+            remainingBalanceAfter: remainingAfter,
+            justCreated: true,
+          });
+        } else {
+          customAlert({
+            title: remainingAfter <= 0 ? 'Cuenta Saldada (Sin Factura)' : 'Abono Registrado con Éxito',
+            message:
+              remainingAfter <= 0
+                ? `Se registró el pago total de ${formatCurrencyPYG(Number(paymentAmount))} para ${paymentCustomer.name}. La cuenta quedó en ₲ 0 y salió de la lista de libretas pendientes.`
+                : `Se registró el abono de ${formatCurrencyPYG(Number(paymentAmount))} para ${paymentCustomer.name}. Ingresó a la caja activa del día.`,
+            variant: 'success',
+          });
         }
       } else {
         customAlert({
@@ -1080,8 +1105,23 @@ export function CustomerAccountsPanel({
                                         <td className="py-2 px-3 text-right font-bold text-emerald-400">
                                           {formatCurrencyPYG(Number(pay.amount))}
                                         </td>
-                                        <td className="py-2 px-3 text-center text-muted-foreground text-[10px]">
-                                          Recibo
+                                        <td className="py-2 px-3 text-center">
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setReceiptModalState({
+                                                payment: pay,
+                                                customerAddress: selectedDetail.customer?.address || null,
+                                                customerPhone: selectedDetail.customer?.phone || null,
+                                                remainingBalanceAfter: selectedDetail.currentBalance,
+                                              })
+                                            }
+                                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 text-[10px] font-semibold transition-colors"
+                                            title="Ver, descargar en PDF o imprimir recibo de dinero"
+                                          >
+                                            <Printer className="w-3 h-3" />
+                                            <span>Recibo / PDF</span>
+                                          </button>
                                         </td>
                                       </tr>
                                     );
@@ -1460,6 +1500,17 @@ export function CustomerAccountsPanel({
           </div>
         </div>
       )}
+
+      {/* Modal: Recibo de Dinero A4 (Descargar PDF / WhatsApp / Imprimir) */}
+      <PaymentReceiptModal
+        payment={receiptModalState?.payment || null}
+        customerAddress={receiptModalState?.customerAddress}
+        customerPhone={receiptModalState?.customerPhone}
+        remainingBalanceAfter={receiptModalState?.remainingBalanceAfter}
+        justCreated={receiptModalState?.justCreated}
+        isOpen={!!receiptModalState}
+        onClose={() => setReceiptModalState(null)}
+      />
 
       {/* Plantilla A4 fuera de pantalla para generar el Extracto Preliminar PDF por Obra y Fecha */}
       {selectedDetail && (

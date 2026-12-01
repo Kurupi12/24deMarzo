@@ -64,6 +64,52 @@ export async function POST(req: NextRequest) {
       userId = user.id;
     }
 
+    // Evitar doble facturación en cuentas ya saldadas cuando ya existe factura emitida para los pedidos actuales
+    if (!settleAccountBalance) {
+      const rucTrim = customerRuc.trim();
+      const [latestUninvoicedOrder, latestConsolidated] = await Promise.all([
+        prisma.sale.findFirst({
+          where: {
+            customerRuc: rucTrim,
+            paymentCondition: { in: ['A_CUENTA', 'CREDITO'] },
+            status: { notIn: ['QUOTATION', 'CANCELLED'] },
+            OR: [
+              { invoice: { is: null } },
+              { invoice: { is: { sifenStatus: 'CANCELLED' } } },
+            ],
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true },
+        }),
+        prisma.sale.findFirst({
+          where: {
+            customerRuc: rucTrim,
+            status: { not: 'CANCELLED' },
+            deliveryNotes: { startsWith: 'Facturación consolidada de Cuenta Corriente / Libreta' },
+            invoice: { is: { sifenStatus: { not: 'CANCELLED' } } },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: { createdAt: true },
+        }),
+      ]);
+
+      const allOrdersAlreadyInvoiced = !latestUninvoicedOrder;
+      const coveredByConsolidated =
+        Boolean(latestUninvoicedOrder && latestConsolidated) &&
+        new Date(latestConsolidated!.createdAt).getTime() >=
+          new Date(latestUninvoicedOrder!.createdAt).getTime();
+
+      if (allOrdersAlreadyInvoiced || coveredByConsolidated) {
+        return NextResponse.json(
+          createErrorResponse(
+            'Esta cuenta ya tiene una Factura Electrónica emitida para sus pedidos del período.',
+            'ALREADY_INVOICED'
+          ),
+          { status: 409 }
+        );
+      }
+    }
+
     // Exigir turno de caja abierto para cobrar/facturar cuentas corrientes
     const openShift = await requireOpenCashShift(prisma);
 

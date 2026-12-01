@@ -71,12 +71,52 @@ export async function GET(req: NextRequest) {
       const pendingOrders = [...pendingOrdersAsc].reverse();
       const settledOrders = [...settledOrdersAsc].reverse();
 
+      const latestConsolidated = await prisma.sale.findFirst({
+        where: {
+          customerRuc: ruc,
+          status: { not: 'CANCELLED' },
+          deliveryNotes: { startsWith: 'Facturación consolidada de Cuenta Corriente / Libreta' },
+          invoice: { is: { sifenStatus: { not: 'CANCELLED' } } },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          createdAt: true,
+          invoice: { select: { invoiceNumber: true } },
+        },
+      });
+
+      const uninvoicedOrders = orders.filter(
+        (o) => !o.invoice || o.invoice.sifenStatus === 'CANCELLED'
+      );
+      let isAlreadyInvoiced = false;
+      let lastInvoiceNumber: string | null = null;
+
+      if (orders.length > 0 && currentBalance <= 0) {
+        if (uninvoicedOrders.length === 0) {
+          isAlreadyInvoiced = true;
+          lastInvoiceNumber =
+            orders.find((o) => o.invoice && o.invoice.sifenStatus !== 'CANCELLED')?.invoice
+              ?.invoiceNumber || null;
+        } else {
+          const latestUninvoicedDate = uninvoicedOrders[0].createdAt;
+          if (
+            latestConsolidated &&
+            new Date(latestConsolidated.createdAt).getTime() >= new Date(latestUninvoicedDate).getTime()
+          ) {
+            isAlreadyInvoiced = true;
+            lastInvoiceNumber = latestConsolidated.invoice?.invoiceNumber || null;
+          }
+        }
+      }
+
       return NextResponse.json(
         createSuccessResponse({
           customer: customer || { name: orders[0]?.customerName || 'Cliente', ruc },
           totalDelivered,
           totalPaid,
           currentBalance,
+          isAlreadyInvoiced,
+          lastInvoiceNumber,
           orders,
           pendingOrders,
           settledOrders,
@@ -86,28 +126,58 @@ export async function GET(req: NextRequest) {
     }
 
     // Listado general de cuentas corrientes con pedidos o pagos (excluyendo presupuestos y anuladas)
-    const orders = await prisma.sale.findMany({
-      where: {
-        paymentCondition: { in: ['A_CUENTA', 'CREDITO'] },
-        status: { notIn: ['QUOTATION', 'CANCELLED'] },
-      },
-      select: {
-        customerRuc: true,
-        customerName: true,
-        customerAddress: true,
-        grandTotal: true,
-        createdAt: true,
-      },
-    });
+    const [orders, payments, consolidatedSales] = await Promise.all([
+      prisma.sale.findMany({
+        where: {
+          paymentCondition: { in: ['A_CUENTA', 'CREDITO'] },
+          status: { notIn: ['QUOTATION', 'CANCELLED'] },
+        },
+        select: {
+          customerRuc: true,
+          customerName: true,
+          customerAddress: true,
+          grandTotal: true,
+          createdAt: true,
+          invoice: {
+            select: { invoiceNumber: true, sifenStatus: true },
+          },
+        },
+      }),
+      prisma.customerPayment.findMany({
+        select: {
+          customerRuc: true,
+          customerName: true,
+          amount: true,
+          createdAt: true,
+        },
+      }),
+      prisma.sale.findMany({
+        where: {
+          status: { not: 'CANCELLED' },
+          deliveryNotes: { startsWith: 'Facturación consolidada de Cuenta Corriente / Libreta' },
+          invoice: { is: { sifenStatus: { not: 'CANCELLED' } } },
+        },
+        orderBy: { createdAt: 'desc' },
+        select: {
+          customerRuc: true,
+          createdAt: true,
+          invoice: { select: { invoiceNumber: true } },
+        },
+      }),
+    ]);
 
-    const payments = await prisma.customerPayment.findMany({
-      select: {
-        customerRuc: true,
-        customerName: true,
-        amount: true,
-        createdAt: true,
-      },
-    });
+    const latestConsolidatedByRuc = new Map<
+      string,
+      { createdAt: Date; invoiceNumber: string | null }
+    >();
+    for (const cs of consolidatedSales) {
+      if (!latestConsolidatedByRuc.has(cs.customerRuc)) {
+        latestConsolidatedByRuc.set(cs.customerRuc, {
+          createdAt: cs.createdAt,
+          invoiceNumber: cs.invoice?.invoiceNumber || null,
+        });
+      }
+    }
 
     // Agrupar por RUC de cliente
     const accountsMap = new Map<
@@ -122,6 +192,8 @@ export async function GET(req: NextRequest) {
         ordersCount: number;
         paymentsCount: number;
         lastActivity: Date;
+        latestUninvoicedOrderDate: Date | null;
+        lastIndividualInvoiceNumber: string | null;
       }
     >();
 
@@ -137,6 +209,8 @@ export async function GET(req: NextRequest) {
         ordersCount: 0,
         paymentsCount: 0,
         lastActivity: o.createdAt,
+        latestUninvoicedOrderDate: null,
+        lastIndividualInvoiceNumber: null,
       };
 
       existing.totalDelivered += Number(o.grandTotal);
@@ -144,6 +218,17 @@ export async function GET(req: NextRequest) {
       if (new Date(o.createdAt) > new Date(existing.lastActivity)) {
         existing.lastActivity = o.createdAt;
       }
+
+      const hasActiveInvoice = Boolean(o.invoice && o.invoice.sifenStatus !== 'CANCELLED');
+      if (hasActiveInvoice) {
+        existing.lastIndividualInvoiceNumber = o.invoice?.invoiceNumber || existing.lastIndividualInvoiceNumber;
+      } else if (
+        !existing.latestUninvoicedOrderDate ||
+        new Date(o.createdAt) > new Date(existing.latestUninvoicedOrderDate)
+      ) {
+        existing.latestUninvoicedOrderDate = o.createdAt;
+      }
+
       accountsMap.set(r, existing);
     }
 
@@ -159,6 +244,8 @@ export async function GET(req: NextRequest) {
         ordersCount: 0,
         paymentsCount: 0,
         lastActivity: p.createdAt,
+        latestUninvoicedOrderDate: null,
+        lastIndividualInvoiceNumber: null,
       };
 
       existing.totalPaid += Number(p.amount);
@@ -203,10 +290,41 @@ export async function GET(req: NextRequest) {
       })),
     }));
 
-    const accounts = Array.from(accountsMap.values()).map((acc) => ({
-      ...acc,
-      currentBalance: acc.totalDelivered - acc.totalPaid,
-    }));
+    const accounts = Array.from(accountsMap.values()).map((acc) => {
+      const currentBalance = acc.totalDelivered - acc.totalPaid;
+      let isAlreadyInvoiced = false;
+      let lastInvoiceNumber: string | null = null;
+
+      if (acc.ordersCount > 0 && currentBalance <= 0) {
+        if (!acc.latestUninvoicedOrderDate) {
+          isAlreadyInvoiced = true;
+          lastInvoiceNumber = acc.lastIndividualInvoiceNumber;
+        } else {
+          const consolidated = latestConsolidatedByRuc.get(acc.customerRuc);
+          if (
+            consolidated &&
+            new Date(consolidated.createdAt).getTime() >=
+              new Date(acc.latestUninvoicedOrderDate).getTime()
+          ) {
+            isAlreadyInvoiced = true;
+            lastInvoiceNumber = consolidated.invoiceNumber;
+          }
+        }
+      }
+
+      const {
+        latestUninvoicedOrderDate: _omitDate,
+        lastIndividualInvoiceNumber: _omitInv,
+        ...publicAcc
+      } = acc;
+
+      return {
+        ...publicAcc,
+        currentBalance,
+        isAlreadyInvoiced,
+        lastInvoiceNumber,
+      };
+    });
 
     return NextResponse.json(
       createSuccessResponse({

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   BookOpen,
   DollarSign,
@@ -45,6 +45,8 @@ interface CustomerAccountSummary {
   ordersCount: number;
   paymentsCount: number;
   lastActivity: string;
+  isAlreadyInvoiced?: boolean;
+  lastInvoiceNumber?: string | null;
 }
 
 interface CancelledOrderAudit {
@@ -98,6 +100,7 @@ export function CustomerAccountsPanel({
   const [paymentReference, setPaymentReference] = useState('');
   const [paymentNotes, setPaymentNotes] = useState('');
   const [submittingPayment, setSubmittingPayment] = useState(false);
+  const submittingPaymentRef = useRef(false);
 
   // Modal: Facturar Fin de Mes / Saldar con Factura (SIFEN)
   const [showInvoiceMonthModal, setShowInvoiceMonthModal] = useState(false);
@@ -113,6 +116,7 @@ export function CustomerAccountsPanel({
   const [invoicePaymentReference, setInvoicePaymentReference] = useState('');
   const [settleBalanceOnInvoice, setSettleBalanceOnInvoice] = useState(true);
   const [submittingInvoice, setSubmittingInvoice] = useState(false);
+  const submittingInvoiceRef = useRef(false);
   const [exportingAccountPdf, setExportingAccountPdf] = useState(false);
 
   // Modal: Recibo de Dinero (PDF / WhatsApp / Imprimir) de pagos en Libreta
@@ -297,6 +301,7 @@ export function CustomerAccountsPanel({
   // Enviar Pago a Cuenta
   const handleSavePayment = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingPaymentRef.current) return;
     if (!paymentCustomer || !paymentAmount || Number(paymentAmount) <= 0) {
       customAlert({
         title: 'Monto Inválido',
@@ -306,6 +311,7 @@ export function CustomerAccountsPanel({
       return;
     }
 
+    submittingPaymentRef.current = true;
     setSubmittingPayment(true);
     try {
       const res = await fetch('/api/v1/billing/customer-accounts/payment', {
@@ -362,6 +368,7 @@ export function CustomerAccountsPanel({
         });
       }
     } finally {
+      submittingPaymentRef.current = false;
       setSubmittingPayment(false);
     }
   };
@@ -369,6 +376,7 @@ export function CustomerAccountsPanel({
   // Enviar Facturación (con o sin cancelación simultánea de saldo)
   const handleSaveInvoiceMonth = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingInvoiceRef.current) return;
     if (!invoiceCustomer || !invoiceAmount || Number(invoiceAmount) <= 0) {
       customAlert({
         title: 'Monto Inválido',
@@ -378,6 +386,7 @@ export function CustomerAccountsPanel({
       return;
     }
 
+    submittingInvoiceRef.current = true;
     setSubmittingInvoice(true);
     try {
       const res = await fetch('/api/v1/billing/customer-accounts/invoice-month', {
@@ -425,6 +434,7 @@ export function CustomerAccountsPanel({
         });
       }
     } finally {
+      submittingInvoiceRef.current = false;
       setSubmittingInvoice(false);
     }
   };
@@ -737,22 +747,36 @@ export function CustomerAccountsPanel({
                       </>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openInvoiceMonthModal(acc);
-                      }}
-                      className="px-2.5 py-1 rounded bg-primary/20 hover:bg-primary/35 text-primary border border-primary/40 text-[10px] font-mono font-bold flex items-center gap-1 transition-colors"
-                      title={
-                        acc.currentBalance > 0
-                          ? 'Cobrar el saldo y emitir Factura Electrónica SIFEN en un solo clic'
-                          : 'Emitir Factura Electrónica SIFEN por compras ya abonadas'
-                      }
-                    >
-                      <ShieldCheck className="w-3 h-3" />
-                      <span>{acc.currentBalance > 0 ? 'Cobrar y Facturar' : 'Emitir Factura'}</span>
-                    </button>
+                    {acc.currentBalance > 0 || !acc.isAlreadyInvoiced ? (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openInvoiceMonthModal(acc);
+                        }}
+                        className="px-2.5 py-1 rounded bg-primary/20 hover:bg-primary/35 text-primary border border-primary/40 text-[10px] font-mono font-bold flex items-center gap-1 transition-colors"
+                        title={
+                          acc.currentBalance > 0
+                            ? 'Cobrar el saldo y emitir Factura Electrónica SIFEN en un solo clic'
+                            : 'Emitir Factura Electrónica SIFEN por compras ya abonadas'
+                        }
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>{acc.currentBalance > 0 ? 'Cobrar y Facturar' : 'Emitir Factura'}</span>
+                      </button>
+                    ) : (
+                      <span
+                        className="px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 text-[10px] font-mono font-bold inline-flex items-center gap-1"
+                        title={
+                          acc.lastInvoiceNumber
+                            ? `Factura ya emitida: ${acc.lastInvoiceNumber}`
+                            : 'Factura ya emitida para esta cuenta'
+                        }
+                      >
+                        <CheckCircle2 className="w-3 h-3" />
+                        <span>Facturado</span>
+                      </span>
+                    )}
                   </div>
                 </div>
               );
@@ -857,22 +881,38 @@ export function CustomerAccountsPanel({
                       </>
                     )}
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        openInvoiceMonthModal({
-                          customerRuc: selectedDetail.customer.ruc,
-                          customerName: selectedDetail.customer.name,
-                          currentBalance: selectedDetail.currentBalance,
-                          totalDelivered: selectedDetail.totalDelivered,
-                          customerAddress: selectedDetail.customer.address,
-                        })
-                      }
-                      className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold flex items-center gap-1.5 shadow-md"
-                    >
-                      <ShieldCheck className="w-3.5 h-3.5" />
-                      <span>{selectedDetail.currentBalance > 0 ? 'Cobrar y Facturar' : 'Emitir Factura'}</span>
-                    </button>
+                    {selectedDetail.currentBalance > 0 || !selectedDetail.isAlreadyInvoiced ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openInvoiceMonthModal({
+                            customerRuc: selectedDetail.customer.ruc,
+                            customerName: selectedDetail.customer.name,
+                            currentBalance: selectedDetail.currentBalance,
+                            totalDelivered: selectedDetail.totalDelivered,
+                            customerAddress: selectedDetail.customer.address,
+                          })
+                        }
+                        className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold flex items-center gap-1.5 shadow-md"
+                      >
+                        <ShieldCheck className="w-3.5 h-3.5" />
+                        <span>{selectedDetail.currentBalance > 0 ? 'Cobrar y Facturar' : 'Emitir Factura'}</span>
+                      </button>
+                    ) : (
+                      <span
+                        className="px-3 py-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-semibold inline-flex items-center gap-1.5"
+                        title={
+                          selectedDetail.lastInvoiceNumber
+                            ? `Factura emitida: ${selectedDetail.lastInvoiceNumber}`
+                            : 'Cuenta ya facturada'
+                        }
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>
+                          Facturado{selectedDetail.lastInvoiceNumber ? ` (${selectedDetail.lastInvoiceNumber})` : ''}
+                        </span>
+                      </span>
+                    )}
 
                     <button
                       type="button"

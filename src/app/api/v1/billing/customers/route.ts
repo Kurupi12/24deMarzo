@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-response';
-import { resolveCustomerRuc } from '@/modules/billing/utils/customer-identity';
+import { resolveCustomerRuc, syncCustomerMaster } from '@/modules/billing/utils/customer-identity';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,24 +10,20 @@ export async function GET(req: NextRequest) {
     const { searchParams } = new URL(req.url);
     const query = searchParams.get('query')?.trim() || '';
 
-    let where: any = { isActive: true };
-
-    if (query) {
-      where = {
-        isActive: true,
-        OR: [
-          { name: { contains: query, mode: 'insensitive' } },
-          { ruc: { contains: query, mode: 'insensitive' } },
-        ],
-      };
-    }
+    const where: any = query
+      ? {
+          isActive: true,
+          OR: [
+            { name: { contains: query, mode: 'insensitive' } },
+            { ruc: { contains: query, mode: 'insensitive' } },
+          ],
+        }
+      : { isActive: true };
 
     const customers = await prisma.customer.findMany({
       where,
-      orderBy: [
-        { name: 'asc' },
-      ],
-      take: 20,
+      orderBy: query ? [{ name: 'asc' }] : [{ updatedAt: 'desc' }, { name: 'asc' }],
+      take: 100,
     });
 
     return NextResponse.json(createSuccessResponse(customers));
@@ -57,23 +53,23 @@ export async function POST(req: NextRequest) {
       customerName: cleanName,
     });
 
-    const customer = await prisma.customer.upsert({
-      where: { ruc: resolvedRuc },
-      update: {
-        name: cleanName,
-        address: address?.trim() || undefined,
-        googleMapsUrl: googleMapsUrl?.trim() || undefined,
-        phone: phone?.trim() || undefined,
-        email: email?.trim() || undefined,
-      },
-      create: {
-        ruc: resolvedRuc,
-        name: cleanName,
-        address: address?.trim() || undefined,
-        googleMapsUrl: googleMapsUrl?.trim() || undefined,
-        phone: phone?.trim() || undefined,
-        email: email?.trim() || undefined,
-      },
+    if (resolvedRuc === '44444401-7') {
+      return NextResponse.json(
+        createErrorResponse(
+          'Consumidor Final no se registra como cliente individual en la agenda.',
+          'VALIDATION_ERROR'
+        ),
+        { status: 422 }
+      );
+    }
+
+    const customer = await syncCustomerMaster(prisma, {
+      ruc: resolvedRuc,
+      name: cleanName,
+      address,
+      googleMapsUrl,
+      phone,
+      email,
     });
 
     return NextResponse.json(createSuccessResponse(customer));

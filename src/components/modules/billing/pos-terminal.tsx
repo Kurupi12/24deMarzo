@@ -32,6 +32,7 @@ import {
   ExternalLink,
   Loader2,
   AlertCircle,
+  UserPlus,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { calculateVatBreakdown } from '@/shared/utils/vat-calculator';
@@ -83,6 +84,7 @@ export function PosTerminal({
   const [customerAddress, setCustomerAddress] = useState('');
   const [googleMapsUrl, setGoogleMapsUrl] = useState('');
   const [lookingUpDnit, setLookingUpDnit] = useState(false);
+  const [savingCustomer, setSavingCustomer] = useState(false);
   const [dnitFeedback, setDnitFeedback] = useState<{ ok: boolean; msg: string } | null>(null);
   const [paymentCondition, setPaymentCondition] = useState('CONTADO');
   const [paymentMethod, setPaymentMethod] = useState('EFECTIVO');
@@ -250,6 +252,75 @@ export function PosTerminal({
     setCustomerSearch('');
   };
 
+  const saveCustomerSnapshot = useCallback(
+    async (opts?: {
+      ruc?: string;
+      name?: string;
+      address?: string;
+      googleMapsUrl?: string;
+      showFeedback?: boolean;
+      allowWithoutRuc?: boolean;
+    }) => {
+      const cleanName = (opts?.name ?? customerName).trim();
+      const cleanRuc = (opts?.ruc ?? customerRuc).trim();
+      const normalizedName = cleanName.toLowerCase();
+      const isGenericName =
+        !cleanName ||
+        normalizedName === 'sin nombre (consumidor final)' ||
+        normalizedName === 'consumidor final' ||
+        normalizedName === 'cliente ocasional / mostrador';
+
+      if (isGenericName) return null;
+      if (cleanRuc === '44444401-7' || cleanRuc === 'OC-PENDIENTE') return null;
+      if (!cleanRuc && !opts?.allowWithoutRuc) return null;
+
+      if (opts?.showFeedback) setSavingCustomer(true);
+      try {
+        const res = await fetch('/api/v1/billing/customers', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            ruc: cleanRuc,
+            name: cleanName,
+            address: (opts?.address ?? customerAddress).trim() || undefined,
+            googleMapsUrl: (opts?.googleMapsUrl ?? googleMapsUrl).trim() || undefined,
+          }),
+        });
+        const json = await res.json();
+        if (json.success && json.data) {
+          fetchCustomersList('');
+          if (!opts?.ruc && json.data.ruc && !customerRuc.trim()) {
+            setCustomerRuc(json.data.ruc);
+          }
+          if (opts?.showFeedback) {
+            setDnitFeedback({
+              ok: true,
+              msg: `Cliente "${json.data.name}" (${json.data.ruc}) guardado en su agenda.`,
+            });
+          }
+          return json.data;
+        }
+        if (opts?.showFeedback) {
+          setDnitFeedback({
+            ok: false,
+            msg: json.error?.message || 'No se pudo guardar el cliente en la agenda.',
+          });
+        }
+      } catch {
+        if (opts?.showFeedback) {
+          setDnitFeedback({
+            ok: false,
+            msg: 'Error de conexión al guardar el cliente en la agenda.',
+          });
+        }
+      } finally {
+        if (opts?.showFeedback) setSavingCustomer(false);
+      }
+      return null;
+    },
+    [customerName, customerRuc, customerAddress, googleMapsUrl, fetchCustomersList]
+  );
+
   // Consultar RUC o C.I. en DNIT y Agenda Local
   const handleLookupDnit = async () => {
     const doc = customerRuc.trim();
@@ -274,7 +345,20 @@ export function PosTerminal({
           setCustomerName(d.name);
           if (d.address) setCustomerAddress(d.address);
           if (d.googleMapsUrl) setGoogleMapsUrl(d.googleMapsUrl);
-          setDnitFeedback({ ok: true, msg: d.message });
+          if (d.source === 'DNIT' && d.ruc && d.ruc !== '44444401-7') {
+            await saveCustomerSnapshot({
+              ruc: d.ruc,
+              name: d.name,
+              address: d.address || customerAddress,
+              googleMapsUrl: d.googleMapsUrl || googleMapsUrl,
+            });
+            setDnitFeedback({
+              ok: true,
+              msg: `${d.message} Además quedó guardado en su agenda local.`,
+            });
+          } else {
+            setDnitFeedback({ ok: true, msg: d.message });
+          }
         } else {
           setDnitFeedback({ ok: false, msg: d.message });
         }
@@ -661,6 +745,16 @@ export function PosTerminal({
     const isQuotation = docType === 'QUOTATION';
     const rawRuc = customerRuc.trim();
     const rawName = customerName.trim();
+
+    if (rawRuc && rawRuc !== '44444401-7' && rawName) {
+      void saveCustomerSnapshot({
+        ruc: rawRuc,
+        name: rawName,
+        address: customerAddress.trim(),
+        googleMapsUrl: googleMapsUrl.trim(),
+      });
+    }
+
     const selectedProj = customerProjects.find((p) => p.id === selectedProjectId) || null;
     const selectedDrv = employees.find((e) => e.id === driverId) || null;
     const grandTotal = breakdown.grandTotal;
@@ -1030,19 +1124,42 @@ export function PosTerminal({
               <span className="text-xs font-mono uppercase text-muted-foreground font-semibold flex items-center gap-1.5">
                 <Receipt className="w-3.5 h-3.5 text-primary" /> Datos del Cliente & Comprobante
               </span>
-              <button
-                type="button"
-                onClick={() =>
-                  handleSelectCustomer({
-                    name: 'Sin Nombre (Consumidor Final)',
-                    ruc: '44444401-7',
-                    address: 'Mostrador / Planta Central',
-                  })
-                }
-                className="text-[10px] font-mono text-primary hover:underline flex items-center gap-1"
-              >
-                <span>Consumidor Final (44444401-7)</span>
-              </button>
+              <div className="flex items-center gap-2.5">
+                {customerName.trim() && customerRuc.trim() !== '44444401-7' && (
+                  <button
+                    type="button"
+                    disabled={savingCustomer}
+                    onClick={() =>
+                      saveCustomerSnapshot({
+                        showFeedback: true,
+                        allowWithoutRuc: true,
+                      })
+                    }
+                    className="text-[10px] font-mono text-emerald-400 hover:text-emerald-300 hover:underline flex items-center gap-1 disabled:opacity-50"
+                    title="Guardar o actualizar los datos de este cliente en la agenda sin procesar todavía la venta"
+                  >
+                    {savingCustomer ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <UserPlus className="w-3 h-3" />
+                    )}
+                    <span>Guardar en Agenda</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() =>
+                    handleSelectCustomer({
+                      name: 'Sin Nombre (Consumidor Final)',
+                      ruc: '44444401-7',
+                      address: 'Mostrador / Planta Central',
+                    })
+                  }
+                  className="text-[10px] font-mono text-primary hover:underline flex items-center gap-1"
+                >
+                  <span>Consumidor Final (44444401-7)</span>
+                </button>
+              </div>
             </div>
 
             {/* Selector de Tipo de Venta: Comprobante / Ticket, Factura SIFEN o Presupuesto */}

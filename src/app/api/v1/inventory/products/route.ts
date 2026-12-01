@@ -22,10 +22,45 @@ export async function GET(req: NextRequest) {
     const vatRate = searchParams.get('vatRate') as any;
     const page = Number(searchParams.get('page')) || 1;
     const limit = Number(searchParams.get('limit')) || 25;
+    const includeLastPurchaseCost = searchParams.get('includeLastPurchaseCost') === 'true';
 
     const result = await inventoryService.listProducts({ search, vatRate, page, limit });
+
+    let responseItems: any[] = result.items;
+    if (includeLastPurchaseCost && result.items.length > 0) {
+      const productIds = result.items.map((p: any) => p.id);
+      const latestPurchaseItems = await prisma.purchaseItem.findMany({
+        where: {
+          productId: { in: productIds },
+          purchase: {
+            status: { not: 'CANCELLED' },
+          },
+        },
+        orderBy: [
+          { purchase: { purchaseDate: 'desc' } },
+          { purchase: { createdAt: 'desc' } },
+        ],
+        select: {
+          productId: true,
+          unitCost: true,
+        },
+      });
+
+      const lastCostByProduct = new Map<string, number>();
+      for (const pi of latestPurchaseItems) {
+        if (!lastCostByProduct.has(pi.productId)) {
+          lastCostByProduct.set(pi.productId, Number(pi.unitCost));
+        }
+      }
+
+      responseItems = result.items.map((p: any) => ({
+        ...p,
+        lastPurchaseUnitCost: lastCostByProduct.has(p.id) ? lastCostByProduct.get(p.id)! : null,
+      }));
+    }
+
     return NextResponse.json(
-      createSuccessResponse(result.items, {
+      createSuccessResponse(responseItems, {
         page: result.page,
         limit: result.limit,
         total: result.total,

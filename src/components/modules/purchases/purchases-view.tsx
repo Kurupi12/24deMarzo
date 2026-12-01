@@ -210,7 +210,7 @@ export function PurchasesView() {
 
     const controller = new AbortController();
     const timer = setTimeout(() => {
-      fetch(`/api/v1/inventory/products?search=${encodeURIComponent(term)}&limit=100`, {
+      fetch(`/api/v1/inventory/products?search=${encodeURIComponent(term)}&limit=100&includeLastPurchaseCost=true`, {
         signal: controller.signal,
       })
         .then((res) => res.json())
@@ -243,7 +243,7 @@ export function PurchasesView() {
           sku: prod.sku,
           unitMeasure: prod.unitOfMeasure,
           quantity: 1,
-          unitCost: Number(prod.costPrice) || 0,
+          unitCost: Number(prod.lastPurchaseUnitCost ?? prod.costPrice) || 0,
           vatRate: prod.vatRate || 'IVA_10',
         },
       ]);
@@ -1164,8 +1164,17 @@ export function PurchasesView() {
                             <span className="font-mono font-bold text-foreground mr-2">{p.sku}</span>
                             <span className="text-foreground">{p.name}</span>
                           </div>
-                          <span className="text-[10px] text-muted-foreground font-mono">
-                            Últ. Costo: {formatCurrencyPYG(Number(p.costPrice))}
+                          <span className="text-[10px] text-muted-foreground font-mono text-right">
+                            Últ. Compra:{' '}
+                            <strong className="text-foreground">
+                              {formatCurrencyPYG(Number(p.lastPurchaseUnitCost ?? p.costPrice))}
+                            </strong>
+                            {p.lastPurchaseUnitCost != null &&
+                              Number(p.lastPurchaseUnitCost) !== Number(p.costPrice) && (
+                                <span className="block text-[9.5px] text-muted-foreground/80">
+                                  PPP actual: {formatCurrencyPYG(Number(p.costPrice))}
+                                </span>
+                              )}
                           </span>
                         </div>
                       ))}

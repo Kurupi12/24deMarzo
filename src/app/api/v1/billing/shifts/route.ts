@@ -156,6 +156,43 @@ export async function GET() {
       );
       const creditSalesTotal = creditSalesList.reduce((sum, s) => sum + Number(s.grandTotal), 0);
 
+      // Emparejar cobros de libreta recibidos en ESTE turno contra las ventas en libreta de ESTE turno (por RUC)
+      // para descontar del total pendiente en Libreta las ventas que el cliente ya pagó hoy.
+      const shiftPaymentsPoolByRuc = new Map<string, number>();
+      for (const cp of currentShift.customerPayments || []) {
+        const key = (cp.customerRuc || '').trim().toUpperCase();
+        if (!key) continue;
+        shiftPaymentsPoolByRuc.set(key, (shiftPaymentsPoolByRuc.get(key) || 0) + Number(cp.amount || 0));
+      }
+
+      const creditSalesAsc = [...creditSalesList].sort(
+        (a, b) => new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime()
+      );
+      let creditSalesPendingTotal = 0;
+      let creditSalesPendingCount = 0;
+      const settledCreditSaleIds: string[] = [];
+
+      for (const cs of creditSalesAsc) {
+        const key = (cs.customerRuc || '').trim().toUpperCase();
+        const saleAmt = Number(cs.grandTotal || 0);
+        const availablePaid = key ? shiftPaymentsPoolByRuc.get(key) || 0 : 0;
+
+        if (availablePaid > 0 && saleAmt > 0) {
+          const applied = Math.min(saleAmt, availablePaid);
+          shiftPaymentsPoolByRuc.set(key, availablePaid - applied);
+          const remainingForSale = Math.max(0, saleAmt - applied);
+          if (remainingForSale <= 0) {
+            settledCreditSaleIds.push(cs.id);
+          } else {
+            creditSalesPendingTotal += remainingForSale;
+            creditSalesPendingCount += 1;
+          }
+        } else {
+          creditSalesPendingTotal += saleAmt;
+          creditSalesPendingCount += 1;
+        }
+      }
+
       const customerPaymentsTransferTotal = (currentShift.customerPayments || [])
         .filter((cp) => cp.paymentMethod === 'TRANSFERENCIA_BANCARIA')
         .reduce((sum, cp) => sum + Number(cp.amount), 0);
@@ -172,6 +209,9 @@ export async function GET() {
         customerPaymentsTransferTotal,
         creditSalesTotal,
         creditSalesCount: creditSalesList.length,
+        creditSalesPendingTotal,
+        creditSalesPendingCount,
+        settledCreditSaleIds,
         incomes,
         expenses,
         safeDeposits,

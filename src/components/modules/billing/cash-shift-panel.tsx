@@ -885,9 +885,11 @@ export function CashShiftPanel({
               amountText: string;
               amountClass: string;
               missingTransferRef?: boolean;
+              settledInShift?: boolean;
               categories: Array<'TRANSFER' | 'CASH' | 'LIBRETA' | 'EXPENSE'>;
             };
 
+            const settledCreditSet = new Set<string>(metrics?.settledCreditSaleIds || []);
             const turnItems: TurnItem[] = [];
 
             for (const s of currentShift.sales || []) {
@@ -967,6 +969,7 @@ export function CashShiftPanel({
                   ? 'text-emerald-400'
                   : 'text-slate-300',
                 missingTransferRef: isTransfer && !s.paymentReference?.trim(),
+                settledInShift: isCreditAccount && settledCreditSet.has(s.id),
                 categories,
               });
             }
@@ -1077,8 +1080,10 @@ export function CashShiftPanel({
                       <strong>{formatCurrencyPYG(metrics?.transferSalesTotal || 0)}</strong>
                     </span>
                     <span className="px-2 py-1 rounded bg-[#0d121c] border border-purple-500/25 text-purple-300">
-                      Libreta / A Cuenta ({metrics?.creditSalesCount || 0}):{' '}
-                      <strong>{formatCurrencyPYG(metrics?.creditSalesTotal || 0)}</strong>
+                      Libreta Pendiente ({metrics?.creditSalesPendingCount ?? metrics?.creditSalesCount ?? 0}):{' '}
+                      <strong>
+                        {formatCurrencyPYG(metrics?.creditSalesPendingTotal ?? metrics?.creditSalesTotal ?? 0)}
+                      </strong>
                     </span>
                   </div>
 
@@ -1144,6 +1149,11 @@ export function CashShiftPanel({
                               {item.missingTransferRef && (
                                 <span className="text-[9.5px] font-mono font-semibold px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-300 shrink-0">
                                   Sin Comprobante
+                                </span>
+                              )}
+                              {item.settledInShift && (
+                                <span className="text-[9.5px] font-mono font-semibold px-1.5 py-0.5 rounded border border-emerald-500/40 bg-emerald-500/15 text-emerald-300 shrink-0">
+                                  Saldada hoy
                                 </span>
                               )}
                             </div>

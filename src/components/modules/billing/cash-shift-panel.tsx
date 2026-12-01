@@ -89,6 +89,9 @@ export function CashShiftPanel({
   const [reopenError, setReopenError] = useState('');
   const [reopening, setReopening] = useState(false);
 
+  // Filtro del historial unificado del turno actual
+  const [turnFeedFilter, setTurnFeedFilter] = useState<'ALL' | 'TRANSFER' | 'CASH' | 'LIBRETA' | 'EXPENSE'>('ALL');
+
   // Modales Informativos y de Auditoría Post-Cierre
   const [showClosingSuccessModal, setShowClosingSuccessModal] = useState<any>(null);
   const [selectedShiftForBreakdown, setSelectedShiftForBreakdown] = useState<any>(null);
@@ -867,114 +870,304 @@ export function CashShiftPanel({
             </button>
           </div>
 
-          {/* Registro de Cobros de Libreta y Movimientos de Caja Menor */}
-          <div className="bg-card border border-card-border rounded-xl p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-card-border pb-2">
-              <span className="text-xs font-mono uppercase text-muted-foreground font-semibold flex items-center gap-1.5">
-                <FileText className="w-3.5 h-3.5 text-primary" /> Cobros de Libreta & Movimientos de Caja del Turno
-              </span>
-              <span className="text-[11px] font-mono text-muted-foreground">
-                {(currentShift.customerPayments?.length || 0) + (currentShift.movements?.length || 0)} registros en el turno
-              </span>
-            </div>
+          {/* Registro Completo del Turno: Ventas (Efectivo, Transferencia, Libreta), Cobros y Gastos */}
+          {(() => {
+            type TurnItem = {
+              id: string;
+              kind: 'SALE' | 'LIBRETA_PAYMENT' | 'MOVEMENT';
+              createdAt: string;
+              title: string;
+              subtitleParts: string[];
+              badgeText: string;
+              badgeClass: string;
+              iconBoxClass: string;
+              iconType: 'IN' | 'OUT' | 'SAFE' | 'BANK' | 'LIBRETA';
+              amountText: string;
+              amountClass: string;
+              missingTransferRef?: boolean;
+              categories: Array<'TRANSFER' | 'CASH' | 'LIBRETA' | 'EXPENSE'>;
+            };
 
-            {((!currentShift.movements || currentShift.movements.length === 0) && (!currentShift.customerPayments || currentShift.customerPayments.length === 0)) ? (
-              <p className="text-xs text-muted-foreground text-center py-10 font-sans">
-                No hay cobros de libreta ni movimientos de caja menor registrados en este turno.
-              </p>
-            ) : (
-              <div className="space-y-2 max-h-96 overflow-y-auto pr-1">
-                {currentShift.customerPayments?.map((cp: any) => {
-                  const isCash = cp.paymentMethod === 'EFECTIVO';
-                  return (
-                    <div
-                      key={`cp-${cp.id}`}
-                      className="p-2.5 rounded bg-[#0d121c] border border-emerald-500/25 flex items-center justify-between text-xs"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <div
-                          className={`p-1.5 rounded ${
-                            isCash ? 'bg-emerald-500/20 text-emerald-400' : 'bg-slate-500/20 text-slate-300'
-                          }`}
-                        >
-                          <ArrowDownRight className="w-3.5 h-3.5" />
-                        </div>
-                        <div>
-                          <p className="font-semibold text-foreground">
-                            Cobro Libreta ({cp.receiptNumber}) &bull; {cp.customerName}
-                          </p>
-                          <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground font-mono">
-                            <span>{format(new Date(cp.createdAt), 'HH:mm')}</span>
-                            <span>&bull; RUC: {cp.customerRuc}</span>
-                            <span>
-                              &bull; {cp.paymentMethod === 'EFECTIVO' ? 'Efectivo al cajón' : `${cp.paymentMethod.replace(/_/g, ' ')} (No cajón)`}
-                            </span>
-                            {cp.paymentReference && <span>&bull; Ref: {cp.paymentReference}</span>}
-                          </div>
-                        </div>
-                      </div>
+            const turnItems: TurnItem[] = [];
 
-                      <span
-                        className={`font-mono font-bold text-xs ${
-                          isCash ? 'text-emerald-400' : 'text-slate-300'
+            for (const s of currentShift.sales || []) {
+              const isCreditAccount = s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO';
+              const isTransfer = !isCreditAccount && s.paymentMethod === 'TRANSFERENCIA_BANCARIA';
+              const isCash = !isCreditAccount && s.paymentMethod === 'EFECTIVO';
+              const isCashCountedInDrawer = isCash && s.paymentCondition === 'CONTADO' && s.status === 'COMPLETED';
+              const displayAmount =
+                s.isScheduled && s.status !== 'COMPLETED' && Number(s.downPayment || 0) > 0
+                  ? Number(s.downPayment)
+                  : Number(s.grandTotal || 0);
+
+              const categories: TurnItem['categories'] = [];
+              if (isTransfer || (!isCash && !isCreditAccount)) categories.push('TRANSFER');
+              if (isCashCountedInDrawer) categories.push('CASH');
+              if (isCreditAccount) categories.push('LIBRETA');
+
+              const subtitleParts = [
+                format(new Date(s.createdAt), 'HH:mm'),
+                `RUC: ${s.customerRuc || '-'}`,
+              ];
+              if (s.invoice?.invoiceNumber) {
+                subtitleParts.push(`Fact: ${s.invoice.invoiceNumber}`);
+              }
+              if (isTransfer) {
+                subtitleParts.push(
+                  s.paymentReference?.trim()
+                    ? `Ref. SIPAP: ${s.paymentReference.trim()}`
+                    : 'Banco (Sin ref. cargada)'
+                );
+              } else if (isCreditAccount) {
+                subtitleParts.push('Libreta / Cuenta Corriente (No cajón)');
+              } else if (isCashCountedInDrawer) {
+                subtitleParts.push('Efectivo al cajón');
+              } else if (isCash && s.isScheduled) {
+                subtitleParts.push('Pedido programado / Seña');
+              } else {
+                subtitleParts.push(`${String(s.paymentMethod || '').replace(/_/g, ' ')} (No cajón)`);
+              }
+
+              turnItems.push({
+                id: `sale-${s.id}`,
+                kind: 'SALE',
+                createdAt: s.createdAt,
+                title: `Venta ${s.saleNumber} • ${s.customerName}`,
+                subtitleParts,
+                badgeText: isCreditAccount
+                  ? 'Venta Libreta'
+                  : isTransfer
+                  ? 'Transferencia'
+                  : isCashCountedInDrawer
+                  ? 'Venta Efectivo'
+                  : String(s.paymentMethod || 'Otro').replace(/_/g, ' '),
+                badgeClass: isCreditAccount
+                  ? 'bg-purple-500/15 border-purple-500/30 text-purple-300'
+                  : isTransfer
+                  ? 'bg-sky-500/15 border-sky-500/30 text-sky-300'
+                  : isCashCountedInDrawer
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  : 'bg-slate-500/15 border-slate-500/30 text-slate-300',
+                iconBoxClass: isCreditAccount
+                  ? 'bg-purple-500/20 text-purple-300'
+                  : isTransfer
+                  ? 'bg-sky-500/20 text-sky-400'
+                  : isCashCountedInDrawer
+                  ? 'bg-emerald-500/20 text-emerald-400'
+                  : 'bg-slate-500/20 text-slate-300',
+                iconType: isCreditAccount ? 'LIBRETA' : isTransfer ? 'BANK' : 'IN',
+                amountText: isCashCountedInDrawer
+                  ? `+${formatCurrencyPYG(displayAmount)}`
+                  : formatCurrencyPYG(displayAmount),
+                amountClass: isCreditAccount
+                  ? 'text-purple-300'
+                  : isTransfer
+                  ? 'text-sky-300'
+                  : isCashCountedInDrawer
+                  ? 'text-emerald-400'
+                  : 'text-slate-300',
+                missingTransferRef: isTransfer && !s.paymentReference?.trim(),
+                categories,
+              });
+            }
+
+            for (const cp of currentShift.customerPayments || []) {
+              const isCash = cp.paymentMethod === 'EFECTIVO';
+              const categories: TurnItem['categories'] = ['LIBRETA'];
+              if (isCash) categories.push('CASH');
+              else categories.push('TRANSFER');
+
+              const subtitleParts = [
+                format(new Date(cp.createdAt), 'HH:mm'),
+                `RUC: ${cp.customerRuc}`,
+                isCash ? 'Efectivo al cajón' : `${String(cp.paymentMethod).replace(/_/g, ' ')} (No cajón)`,
+              ];
+              if (cp.paymentReference) {
+                subtitleParts.push(`Ref: ${cp.paymentReference}`);
+              }
+
+              turnItems.push({
+                id: `cp-${cp.id}`,
+                kind: 'LIBRETA_PAYMENT',
+                createdAt: cp.createdAt,
+                title: `Cobro Libreta (${cp.receiptNumber}) • ${cp.customerName}`,
+                subtitleParts,
+                badgeText: isCash ? 'Libreta Efectivo' : 'Libreta Transf.',
+                badgeClass: isCash
+                  ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300'
+                  : 'bg-sky-500/15 border-sky-500/30 text-sky-300',
+                iconBoxClass: isCash ? 'bg-emerald-500/20 text-emerald-400' : 'bg-sky-500/20 text-sky-400',
+                iconType: isCash ? 'IN' : 'BANK',
+                amountText: isCash
+                  ? `+${formatCurrencyPYG(Number(cp.amount))}`
+                  : formatCurrencyPYG(Number(cp.amount)),
+                amountClass: isCash ? 'text-emerald-400' : 'text-sky-300',
+                categories,
+              });
+            }
+
+            for (const m of currentShift.movements || []) {
+              const isIncome = m.type === 'INCOME_CHANGE';
+              const isSafe = m.type === 'SAFE_DEPOSIT';
+              const subtitleParts = [format(new Date(m.createdAt), 'HH:mm')];
+              if (m.beneficiary) subtitleParts.push(`Beneficiario: ${m.beneficiary}`);
+              if (m.envelopeCode) subtitleParts.push(`Sobre: ${m.envelopeCode}`);
+
+              turnItems.push({
+                id: `mov-${m.id}`,
+                kind: 'MOVEMENT',
+                createdAt: m.createdAt,
+                title: m.description,
+                subtitleParts,
+                badgeText: isIncome ? 'Sencillo' : isSafe ? 'A Sobre' : 'Salida / Gasto',
+                badgeClass: isIncome
+                  ? 'bg-primary/15 border-primary/30 text-primary'
+                  : isSafe
+                  ? 'bg-accent/15 border-accent/30 text-accent'
+                  : 'bg-danger/15 border-danger/30 text-danger',
+                iconBoxClass: isIncome
+                  ? 'bg-primary/20 text-primary'
+                  : isSafe
+                  ? 'bg-accent/20 text-accent'
+                  : 'bg-danger/20 text-danger',
+                iconType: isIncome ? 'IN' : isSafe ? 'SAFE' : 'OUT',
+                amountText: `${isIncome ? '+' : '-'}${formatCurrencyPYG(Number(m.amount))}`,
+                amountClass: isIncome ? 'text-primary' : isSafe ? 'text-accent' : 'text-danger',
+                categories: [isIncome ? 'CASH' : 'EXPENSE'],
+              });
+            }
+
+            turnItems.sort(
+              (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+            );
+
+            const countByFilter = {
+              ALL: turnItems.length,
+              TRANSFER: turnItems.filter((it) => it.categories.includes('TRANSFER')).length,
+              CASH: turnItems.filter((it) => it.categories.includes('CASH')).length,
+              LIBRETA: turnItems.filter((it) => it.categories.includes('LIBRETA')).length,
+              EXPENSE: turnItems.filter((it) => it.categories.includes('EXPENSE')).length,
+            };
+
+            const filteredItems =
+              turnFeedFilter === 'ALL'
+                ? turnItems
+                : turnItems.filter((it) => it.categories.includes(turnFeedFilter));
+
+            return (
+              <div className="bg-card border border-card-border rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-card-border pb-2.5">
+                  <span className="text-xs font-mono uppercase text-muted-foreground font-semibold flex items-center gap-1.5">
+                    <FileText className="w-3.5 h-3.5 text-primary" /> Movimientos & Ventas del Turno (Todos los Medios)
+                  </span>
+                  <span className="text-[11px] font-mono text-muted-foreground">
+                    {filteredItems.length} de {turnItems.length} registros en el turno
+                  </span>
+                </div>
+
+                {/* Resumen por canal + filtros rápidos */}
+                <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5 text-[10.5px] font-mono">
+                    <span className="px-2 py-1 rounded bg-[#0d121c] border border-emerald-500/25 text-emerald-300">
+                      Ventas Efectivo ({metrics?.cashSalesCount || 0}):{' '}
+                      <strong>{formatCurrencyPYG(metrics?.cashSales || 0)}</strong>
+                    </span>
+                    <span className="px-2 py-1 rounded bg-[#0d121c] border border-sky-500/25 text-sky-300">
+                      Transferencias ({metrics?.transferSalesCount || 0}):{' '}
+                      <strong>{formatCurrencyPYG(metrics?.transferSalesTotal || 0)}</strong>
+                    </span>
+                    <span className="px-2 py-1 rounded bg-[#0d121c] border border-purple-500/25 text-purple-300">
+                      Libreta / A Cuenta ({metrics?.creditSalesCount || 0}):{' '}
+                      <strong>{formatCurrencyPYG(metrics?.creditSalesTotal || 0)}</strong>
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1">
+                    {(
+                      [
+                        { id: 'ALL', label: `Todos (${countByFilter.ALL})` },
+                        { id: 'TRANSFER', label: `Transferencias (${countByFilter.TRANSFER})` },
+                        { id: 'CASH', label: `Efectivo (${countByFilter.CASH})` },
+                        { id: 'LIBRETA', label: `Libreta (${countByFilter.LIBRETA})` },
+                        { id: 'EXPENSE', label: `Gastos (${countByFilter.EXPENSE})` },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => setTurnFeedFilter(tab.id)}
+                        className={`px-2.5 py-1 rounded text-[10.5px] font-mono border transition-colors ${
+                          turnFeedFilter === tab.id
+                            ? 'bg-primary/20 border-primary text-primary font-bold'
+                            : 'bg-[#0d121c] border-card-border text-muted-foreground hover:text-foreground'
                         }`}
                       >
-                        {isCash ? `+${formatCurrencyPYG(Number(cp.amount))}` : formatCurrencyPYG(Number(cp.amount))}
-                      </span>
-                    </div>
-                  );
-                })}
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
 
-                {currentShift.movements?.map((m: any) => {
-                  const isIncome = m.type === 'INCOME_CHANGE';
-                  const isSafe = m.type === 'SAFE_DEPOSIT';
-                  return (
-                    <div
-                      key={m.id}
-                      className="p-2.5 rounded bg-[#0d121c] border border-card-border flex items-center justify-between text-xs"
-                    >
-                      <div className="flex items-center gap-2.5">
-                        <div
-                          className={`p-1.5 rounded ${
-                            isIncome
-                              ? 'bg-primary/20 text-primary'
-                              : isSafe
-                              ? 'bg-accent/20 text-accent'
-                              : 'bg-danger/20 text-danger'
-                          }`}
-                        >
-                          {isIncome ? (
-                            <ArrowDownRight className="w-3.5 h-3.5" />
-                          ) : isSafe ? (
-                            <Archive className="w-3.5 h-3.5" />
-                          ) : (
-                            <ArrowUpRight className="w-3.5 h-3.5" />
-                          )}
-                        </div>
-                        <div>
-                          <p className="font-semibold text-foreground">{m.description}</p>
-                          <div className="flex items-center gap-2 text-[10px] text-muted-foreground font-mono">
-                            <span>{format(new Date(m.createdAt), 'HH:mm')}</span>
-                            {m.beneficiary && <span>&bull; Beneficiario: {m.beneficiary}</span>}
-                            {m.envelopeCode && <span>&bull; Sobre: {m.envelopeCode}</span>}
+                {filteredItems.length === 0 ? (
+                  <p className="text-xs text-muted-foreground text-center py-10 font-sans">
+                    No hay ventas, cobros ni movimientos registrados para este filtro en el turno actual.
+                  </p>
+                ) : (
+                  <div className="space-y-2 max-h-[28rem] overflow-y-auto pr-1">
+                    {filteredItems.map((item) => (
+                      <div
+                        key={item.id}
+                        className="p-2.5 rounded bg-[#0d121c] border border-card-border flex items-center justify-between gap-3 text-xs"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className={`p-1.5 rounded shrink-0 ${item.iconBoxClass}`}>
+                            {item.iconType === 'BANK' ? (
+                              <Landmark className="w-3.5 h-3.5" />
+                            ) : item.iconType === 'LIBRETA' ? (
+                              <Receipt className="w-3.5 h-3.5" />
+                            ) : item.iconType === 'SAFE' ? (
+                              <Archive className="w-3.5 h-3.5" />
+                            ) : item.iconType === 'OUT' ? (
+                              <ArrowUpRight className="w-3.5 h-3.5" />
+                            ) : (
+                              <ArrowDownRight className="w-3.5 h-3.5" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="font-semibold text-foreground truncate">{item.title}</p>
+                              <span
+                                className={`text-[9.5px] font-mono font-semibold px-1.5 py-0.5 rounded border shrink-0 ${item.badgeClass}`}
+                              >
+                                {item.badgeText}
+                              </span>
+                              {item.missingTransferRef && (
+                                <span className="text-[9.5px] font-mono font-semibold px-1.5 py-0.5 rounded border border-amber-500/40 bg-amber-500/15 text-amber-300 shrink-0">
+                                  Sin Comprobante
+                                </span>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2 text-[10px] text-muted-foreground font-mono mt-0.5">
+                              {item.subtitleParts.map((part, idx) => (
+                                <span key={idx}>
+                                  {idx > 0 ? '• ' : ''}
+                                  {part}
+                                </span>
+                              ))}
+                            </div>
                           </div>
                         </div>
-                      </div>
 
-                      <span
-                        className={`font-mono font-bold text-xs ${
-                          isIncome ? 'text-primary' : isSafe ? 'text-accent' : 'text-danger'
-                        }`}
-                      >
-                        {isIncome ? '+' : '-'}
-                        {formatCurrencyPYG(Number(m.amount))}
-                      </span>
-                    </div>
-                  );
-                })}
+                        <span className={`font-mono font-bold text-xs shrink-0 ${item.amountClass}`}>
+                          {item.amountText}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
-            )}
-          </div>
+            );
+          })()}
         </div>
       ) : (
         /* VISTA: CAJA CERRADA -> FORMULARIO DE APERTURA CON CEGUERA TOTAL */

@@ -26,7 +26,29 @@ export async function GET() {
       where: { cashRegisterId: register.id, isOpen: true },
       include: {
         sales: {
-          select: { id: true, saleNumber: true, paymentMethod: true, paymentCondition: true, grandTotal: true, createdAt: true, status: true },
+          where: {
+            status: { notIn: ['QUOTATION', 'CANCELLED'] },
+          },
+          orderBy: { createdAt: 'desc' },
+          select: {
+            id: true,
+            saleNumber: true,
+            customerName: true,
+            customerRuc: true,
+            paymentMethod: true,
+            paymentCondition: true,
+            paymentReference: true,
+            grandTotal: true,
+            isScheduled: true,
+            downPayment: true,
+            balanceDue: true,
+            deliveryStatus: true,
+            createdAt: true,
+            status: true,
+            invoice: {
+              select: { invoiceNumber: true },
+            },
+          },
         },
         movements: {
           orderBy: { createdAt: 'desc' },
@@ -123,6 +145,21 @@ export async function GET() {
       const opening = Number(currentShift.openingBalance);
       const expectedCashInDrawer = opening + cashSales + customerPaymentsCash + incomes - expenses - safeDeposits;
 
+      // Ventas del turno por Transferencia Bancaria y Libreta / A Cuenta (informativo, no entra al cajón físico)
+      const transferSalesList = currentShift.sales.filter(
+        (s) => s.paymentMethod === 'TRANSFERENCIA_BANCARIA' && s.paymentCondition !== 'A_CUENTA'
+      );
+      const transferSalesTotal = transferSalesList.reduce((sum, s) => sum + Number(s.grandTotal), 0);
+
+      const creditSalesList = currentShift.sales.filter(
+        (s) => s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO'
+      );
+      const creditSalesTotal = creditSalesList.reduce((sum, s) => sum + Number(s.grandTotal), 0);
+
+      const customerPaymentsTransferTotal = (currentShift.customerPayments || [])
+        .filter((cp) => cp.paymentMethod === 'TRANSFERENCIA_BANCARIA')
+        .reduce((sum, cp) => sum + Number(cp.amount), 0);
+
       metrics = {
         openingBalance: opening,
         cashSales,
@@ -130,6 +167,11 @@ export async function GET() {
         customerPaymentsCash,
         customerPaymentsCashCount,
         totalCashCollected,
+        transferSalesTotal,
+        transferSalesCount: transferSalesList.length,
+        customerPaymentsTransferTotal,
+        creditSalesTotal,
+        creditSalesCount: creditSalesList.length,
         incomes,
         expenses,
         safeDeposits,

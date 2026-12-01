@@ -475,7 +475,13 @@ export function InvoiceDetailModal({
                 <div className="flex justify-between">
                   <span className="text-muted-foreground">Condición:</span>
                   <span className="font-bold text-primary">
-                    {sale.paymentCondition?.replace(/_/g, ' ')} ({sale.paymentMethod?.replace(/_/g, ' ') || 'EFECTIVO'})
+                    {sale.paymentCondition === 'A_CUENTA' || sale.paymentCondition === 'CREDITO'
+                      ? sale.accountPaymentStatus === 'PAID'
+                        ? `${sale.paymentCondition.replace(/_/g, ' ')} • PAGADO (${(sale.settledPaymentMethods || [])
+                            .map((m: string) => m.replace(/_/g, ' '))
+                            .join(', ') || 'PAGADO'})`
+                        : `${sale.paymentCondition.replace(/_/g, ' ')} (Pendiente de pago)`
+                      : `${sale.paymentCondition?.replace(/_/g, ' ')} (${sale.paymentMethod?.replace(/_/g, ' ') || 'EFECTIVO'})`}
                   </span>
                 </div>
                 {sale.paymentReference ? (

@@ -19,8 +19,129 @@ export async function GET(req: NextRequest) {
     const limit = Number(searchParams.get('limit')) || 20;
 
     const result = await billingService.listSales({ search, status, page, limit });
+
+    // Calcular por FIFO qué pedidos A_CUENTA / CREDITO ya fueron pagados en Libreta y con qué método real
+    let enrichedItems: any[] = result.items;
+    const creditSalesInPage = result.items.filter(
+      (s: any) =>
+        (s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO') &&
+        s.status !== 'QUOTATION' &&
+        s.status !== 'CANCELLED'
+    );
+
+    if (creditSalesInPage.length > 0) {
+      const rucs = Array.from(
+        new Set(creditSalesInPage.map((s: any) => s.customerRuc).filter(Boolean))
+      ) as string[];
+
+      const [allCreditOrders, allPayments] = await Promise.all([
+        prisma.sale.findMany({
+          where: {
+            customerRuc: { in: rucs },
+            paymentCondition: { in: ['A_CUENTA', 'CREDITO'] },
+            status: { notIn: ['QUOTATION', 'CANCELLED'] },
+          },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            id: true,
+            customerRuc: true,
+            grandTotal: true,
+          },
+        }),
+        prisma.customerPayment.findMany({
+          where: { customerRuc: { in: rucs } },
+          orderBy: { createdAt: 'asc' },
+          select: {
+            customerRuc: true,
+            amount: true,
+            paymentMethod: true,
+            paymentReference: true,
+            receiptNumber: true,
+          },
+        }),
+      ]);
+
+      const ordersByRuc = new Map<string, typeof allCreditOrders>();
+      for (const ord of allCreditOrders) {
+        const key = ord.customerRuc;
+        const list = ordersByRuc.get(key) || [];
+        list.push(ord);
+        ordersByRuc.set(key, list);
+      }
+
+      const paymentsByRuc = new Map<string, typeof allPayments>();
+      for (const pay of allPayments) {
+        const key = pay.customerRuc;
+        const list = paymentsByRuc.get(key) || [];
+        list.push(pay);
+        paymentsByRuc.set(key, list);
+      }
+
+      const settlementMetaBySaleId = new Map<
+        string,
+        {
+          accountPaymentStatus: 'PAID' | 'PARTIAL' | 'UNPAID';
+          settledPaymentMethods: string[];
+          settledPaymentReference: string | null;
+          settledReceiptNumbers: string[];
+        }
+      >();
+
+      for (const ruc of rucs) {
+        const custOrders = ordersByRuc.get(ruc) || [];
+        const custPayments = (paymentsByRuc.get(ruc) || []).map((p) => ({
+          ...p,
+          remaining: Number(p.amount || 0),
+        }));
+
+        let payIdx = 0;
+        for (const ord of custOrders) {
+          const ordTotal = Number(ord.grandTotal || 0);
+          let covered = 0;
+          const methods = new Set<string>();
+          const refs = new Set<string>();
+          const receipts = new Set<string>();
+
+          while (covered < ordTotal && payIdx < custPayments.length) {
+            const curPay = custPayments[payIdx];
+            if (curPay.remaining <= 0) {
+              payIdx += 1;
+              continue;
+            }
+            const needed = ordTotal - covered;
+            const take = Math.min(needed, curPay.remaining);
+            covered += take;
+            curPay.remaining -= take;
+
+            if (curPay.paymentMethod) methods.add(curPay.paymentMethod);
+            if (curPay.paymentReference?.trim()) refs.add(curPay.paymentReference.trim());
+            if (curPay.receiptNumber) receipts.add(curPay.receiptNumber);
+
+            if (curPay.remaining <= 0) {
+              payIdx += 1;
+            }
+          }
+
+          const accountPaymentStatus: 'PAID' | 'PARTIAL' | 'UNPAID' =
+            covered >= ordTotal && ordTotal > 0 ? 'PAID' : covered > 0 ? 'PARTIAL' : 'UNPAID';
+
+          settlementMetaBySaleId.set(ord.id, {
+            accountPaymentStatus,
+            settledPaymentMethods: Array.from(methods),
+            settledPaymentReference: Array.from(refs).join(', ') || null,
+            settledReceiptNumbers: Array.from(receipts),
+          });
+        }
+      }
+
+      enrichedItems = result.items.map((s: any) => {
+        const meta = settlementMetaBySaleId.get(s.id);
+        return meta ? { ...s, ...meta } : s;
+      });
+    }
+
     return NextResponse.json(
-      createSuccessResponse(result.items, {
+      createSuccessResponse(enrichedItems, {
         page: result.page,
         limit: result.limit,
         total: result.total,

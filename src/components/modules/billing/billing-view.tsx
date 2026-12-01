@@ -107,7 +107,10 @@ export function BillingView() {
 
   useEffect(() => {
     fetchCashShiftStatus();
-  }, [activeTab, fetchCashShiftStatus]);
+    if (activeTab === 'history') {
+      fetchSales();
+    }
+  }, [activeTab, fetchCashShiftStatus, fetchSales]);
 
   // Totales acumulados (excluye anuladas)
   const activeSales = sales.filter((s) => s.status !== 'CANCELLED');

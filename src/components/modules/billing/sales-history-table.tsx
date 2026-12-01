@@ -194,35 +194,98 @@ export function SalesHistoryTable({
                   </td>
                   <td className="py-2 px-2.5 text-[10.5px] whitespace-nowrap">{dateStr}</td>
                   <td className="py-2 px-2.5 text-[11px] font-sans">
-                    <span className="block text-foreground">{s.paymentCondition}</span>
-                    <span className="text-[10px] text-muted-foreground">
-                      {s.paymentMethod.replace(/_/g, ' ')}
-                    </span>
-                    {s.status === 'CANCELLED' && s.deliveryNotes ? (
-                      <span
-                        className="block text-[9.5px] font-mono text-danger/90 truncate max-w-[160px] mt-0.5"
-                        title={s.deliveryNotes}
-                      >
-                        {s.deliveryNotes}
-                      </span>
-                    ) : s.paymentReference ? (
-                      <span
-                        className="block text-[9.5px] font-mono text-blue-400 font-semibold truncate max-w-[120px]"
-                        title="Comprobante de Transferencia"
-                      >
-                        Ref: {s.paymentReference}
-                      </span>
-                    ) : s.paymentMethod === 'TRANSFERENCIA_BANCARIA' && s.paymentCondition !== 'A_CUENTA' && s.status !== 'CANCELLED' ? (
-                      <button
-                        type="button"
-                        onClick={() => onEditCustomer?.(s)}
-                        disabled={!onEditCustomer}
-                        title="Hacer clic para cargar el N° de comprobante SIPAP"
-                        className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9.5px] font-mono font-bold hover:bg-amber-500/25 transition-colors"
-                      >
-                        Falta comprobante
-                      </button>
-                    ) : null}
+                    {s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO' ? (
+                      <>
+                        {s.accountPaymentStatus === 'PAID' ? (
+                          <>
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-[10px] font-mono font-bold">
+                              {s.paymentCondition.replace(/_/g, ' ')} &bull; PAGADO
+                            </span>
+                            <span className="block text-[10px] text-foreground font-medium mt-0.5">
+                              {(s.settledPaymentMethods || [])
+                                .map((m: string) => m.replace(/_/g, ' '))
+                                .join(', ') || 'Pagado'}
+                            </span>
+                            {s.settledPaymentReference && (
+                              <span
+                                className="block text-[9.5px] font-mono text-blue-400 font-semibold truncate max-w-[140px]"
+                                title="Comprobante de pago"
+                              >
+                                Ref: {s.settledPaymentReference}
+                              </span>
+                            )}
+                            {s.settledReceiptNumbers?.length > 0 && (
+                              <span className="block text-[9.5px] font-mono text-emerald-400/90">
+                                {s.settledReceiptNumbers.join(', ')}
+                              </span>
+                            )}
+                          </>
+                        ) : s.accountPaymentStatus === 'PARTIAL' ? (
+                          <>
+                            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono font-bold">
+                              {s.paymentCondition.replace(/_/g, ' ')} &bull; ABONO PARCIAL
+                            </span>
+                            <span className="block text-[10px] text-muted-foreground mt-0.5">
+                              Abono: {(s.settledPaymentMethods || []).map((m: string) => m.replace(/_/g, ' ')).join(', ')}
+                            </span>
+                            {s.settledReceiptNumbers?.length > 0 && (
+                              <span className="block text-[9.5px] font-mono text-muted-foreground">
+                                {s.settledReceiptNumbers.join(', ')}
+                              </span>
+                            )}
+                          </>
+                        ) : (
+                          <>
+                            <span className="block text-foreground font-medium">
+                              {s.paymentCondition.replace(/_/g, ' ')}
+                            </span>
+                            <span className="block text-[10px] text-amber-300/80 italic">
+                              Pendiente de pago
+                            </span>
+                          </>
+                        )}
+                        {s.status === 'CANCELLED' && s.deliveryNotes && (
+                          <span
+                            className="block text-[9.5px] font-mono text-danger/90 truncate max-w-[160px] mt-0.5"
+                            title={s.deliveryNotes}
+                          >
+                            {s.deliveryNotes}
+                          </span>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <span className="block text-foreground">{s.paymentCondition}</span>
+                        <span className="text-[10px] text-muted-foreground">
+                          {s.paymentMethod.replace(/_/g, ' ')}
+                        </span>
+                        {s.status === 'CANCELLED' && s.deliveryNotes ? (
+                          <span
+                            className="block text-[9.5px] font-mono text-danger/90 truncate max-w-[160px] mt-0.5"
+                            title={s.deliveryNotes}
+                          >
+                            {s.deliveryNotes}
+                          </span>
+                        ) : s.paymentReference ? (
+                          <span
+                            className="block text-[9.5px] font-mono text-blue-400 font-semibold truncate max-w-[120px]"
+                            title="Comprobante de Transferencia"
+                          >
+                            Ref: {s.paymentReference}
+                          </span>
+                        ) : s.paymentMethod === 'TRANSFERENCIA_BANCARIA' && s.status !== 'CANCELLED' ? (
+                          <button
+                            type="button"
+                            onClick={() => onEditCustomer?.(s)}
+                            disabled={!onEditCustomer}
+                            title="Hacer clic para cargar el N° de comprobante SIPAP"
+                            className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9.5px] font-mono font-bold hover:bg-amber-500/25 transition-colors"
+                          >
+                            Falta comprobante
+                          </button>
+                        ) : null}
+                      </>
+                    )}
                   </td>
                   <td className="py-2 px-2.5 text-right font-bold text-foreground whitespace-nowrap">
                     {formatCurrencyPYG(Number(s.grandTotal))}

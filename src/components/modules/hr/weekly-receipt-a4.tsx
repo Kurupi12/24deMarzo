@@ -97,7 +97,7 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
               Depósito 4 de Marzo
             </h1>
             <p className="text-[8px] font-semibold text-neutral-800 tracking-tight mt-0.5">
-              MATERIALES DE CONSTRUCCIÓN &bull; FERRETERÍA &bull; HIERROS EN GENERAL
+              MATERIALES DE CONSTRUCCIÓN &bull; ALQUILER DE CONTENEDORES
             </p>
             <p className="text-[7.5px] text-neutral-700 mt-0.5">
               Avda. Defensores del Chaco casi 1ro de Mayo &bull; Tel: 0972 465511 &bull; RUC: 80134022-5

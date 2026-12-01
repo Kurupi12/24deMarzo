@@ -414,7 +414,7 @@ export function InvoiceDetailModal({
                   Depósito 4 de Marzo
                 </h2>
                 <p className="text-[10px] text-muted-foreground font-sans">
-                  Materiales de Construcción & Ferretería Industrial
+                  Materiales de Construcción &bull; Alquiler de Contenedores
                 </p>
                 <p className="text-[10px] text-muted-foreground">
                   RUC: 80134022-5 &bull; Tel: 0972 465511

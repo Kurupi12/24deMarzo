@@ -42,7 +42,7 @@ export function QuotationA4({ sale }: QuotationA4Props) {
               Depósito 4 de Marzo
             </h1>
             <p className="text-[10px] font-semibold text-neutral-800 tracking-tight mt-1">
-              MATERIALES DE CONSTRUCCIÓN &bull; FERRETERÍA INDUSTRIAL &bull; VENTA DE HIERROS EN GENERAL
+              MATERIALES DE CONSTRUCCIÓN &bull; ALQUILER DE CONTENEDORES
             </p>
             <p className="text-[9.5px] text-neutral-700 mt-1">
               Avda. Defensores del Chaco casi 1ro de Mayo &bull; Tel: 0972 465511 &bull; RUC: 80134022-5

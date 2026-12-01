@@ -69,7 +69,7 @@ export function AccountStatementA4({ detail }: AccountStatementA4Props) {
             Depósito 4 de Marzo
           </h1>
           <p className="text-[11px] font-semibold text-neutral-700">
-            Materiales de Construcción &bull; Ferretería Industrial &bull; Hierros en General
+            Materiales de Construcción &bull; Alquiler de Contenedores
           </p>
           <p className="text-[10px] text-neutral-600 font-mono mt-0.5">
             RUC: 80134022-5 &bull; Tel: 0972 465511 &bull; Avda. Defensores del Chaco casi 1ro de Mayo

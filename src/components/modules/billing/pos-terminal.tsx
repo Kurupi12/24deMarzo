@@ -72,6 +72,7 @@ export function PosTerminal({
   const [highlightedIdx, setHighlightedIdx] = useState<number>(0);
   const productDropdownRef = useRef<HTMLDivElement>(null);
   const productAbortRef = useRef<AbortController | null>(null);
+  const isSubmittingOrderRef = useRef(false);
   const [cart, setCart] = useState<any[]>([]);
   
   // Cliente & Facturación (comienza limpio; si se deja vacío usa Consumidor Final o genera código interno OC-)
@@ -567,7 +568,9 @@ export function PosTerminal({
   };
 
   const executeSaveOrder = async () => {
+    if (isSubmittingOrderRef.current) return;
     if (!validateBeforeOrder()) return;
+    isSubmittingOrderRef.current = true;
 
     const isQuotation = docType === 'QUOTATION';
     const rawRuc = customerRuc.trim();
@@ -635,6 +638,7 @@ export function PosTerminal({
         });
       }
     } finally {
+      isSubmittingOrderRef.current = false;
       setLoading(false);
     }
   };
@@ -999,7 +1003,15 @@ export function PosTerminal({
 
       {/* Columna Derecha: Datos Fiscales, Obras y Logística con Doble Camión */}
       <div className="lg:col-span-5 bg-card border border-card-border rounded-lg p-5 flex flex-col justify-between space-y-4">
-        <form onSubmit={handleCheckout} className="space-y-3 font-sans text-xs flex-1 flex flex-col justify-between">
+        <form
+          onSubmit={handleCheckout}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+              e.preventDefault();
+            }
+          }}
+          className="space-y-3 font-sans text-xs flex-1 flex flex-col justify-between"
+        >
           <div className="space-y-3">
             {/* Cabecera Tipo de Documento */}
             <div className="flex items-center justify-between pb-2 border-b border-card-border">

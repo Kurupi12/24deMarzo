@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Truck,
   Plus,
@@ -27,6 +27,7 @@ import {
   AlertTriangle,
   PackagePlus,
   Lock,
+  Ban,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { format } from 'date-fns';
@@ -77,6 +78,8 @@ export function PurchasesView() {
   const [productSearch, setProductSearch] = useState('');
   const [productResults, setProductResults] = useState<any[]>([]);
   const [savingPurchase, setSavingPurchase] = useState(false);
+  const savingPurchaseRef = useRef(false);
+  const [cancellingPurchaseId, setCancellingPurchaseId] = useState<string | null>(null);
   const [showQuickProductModal, setShowQuickProductModal] = useState(false);
   const [quickProductInitialName, setQuickProductInitialName] = useState('');
 
@@ -184,7 +187,9 @@ export function PurchasesView() {
         if (!isAdmin) {
           setDeductFromCashShift(open && isOwner);
         } else {
-          setDeductFromCashShift(open && isOwner && paymentCondition === 'CONTADO');
+          // Para Dirección, iniciar por defecto en Pago Propio / Tarjeta / Transferencia
+          // para evitar descuentos accidentales de la Caja del Día.
+          setDeductFromCashShift(false);
         }
       })
       .catch(() => {
@@ -283,6 +288,7 @@ export function PurchasesView() {
   // Guardar factura de compra
   const handleSavePurchase = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (savingPurchaseRef.current) return;
     if (items.length === 0) {
       customAlert({
         title: 'Detalle Requerido',
@@ -308,6 +314,18 @@ export function PurchasesView() {
         : false
       : true;
 
+    if (isAdmin && effectiveDeduct) {
+      const okCash = await customConfirm({
+        title: 'Confirmar Egreso de Caja del Día',
+        message: `Esta compra de ${formatCurrencyPYG(grandTotal)} está marcada como "Sí, Efectivo de Mi Caja" y se descontará del cajón del turno abierto. ¿Confirmás descontar de la caja?`,
+        confirmText: 'Sí, Descontar de Caja',
+        cancelText: 'Volver y Cambiar',
+        variant: 'warning',
+      });
+      if (!okCash) return;
+    }
+
+    savingPurchaseRef.current = true;
     setSavingPurchase(true);
     try {
       const res = await fetch('/api/v1/inventory/purchases', {
@@ -350,7 +368,55 @@ export function PurchasesView() {
         });
       }
     } finally {
+      savingPurchaseRef.current = false;
       setSavingPurchase(false);
+    }
+  };
+
+  const handleCancelPurchase = async (purchase: any) => {
+    if (!isAdmin || purchase.status === 'CANCELLED') return;
+    const ok = await customConfirm({
+      title: `Anular Compra ${purchase.purchaseNumber}`,
+      message: `¿Confirmás anular esta compra de ${formatCurrencyPYG(Number(purchase.grandTotal))}? Se descontará del stock la mercadería ingresada${
+        purchase.paidFromCashShift ? ' y se revertirá el egreso de efectivo si la caja del turno sigue abierta' : ''
+      }.`,
+      confirmText: 'Sí, Anular Compra',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!ok) return;
+
+    setCancellingPurchaseId(purchase.id);
+    try {
+      const res = await fetch(`/api/v1/inventory/purchases/${purchase.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Compra anulada por Dirección' }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        if (selectedPurchase?.id === purchase.id) {
+          setSelectedPurchase(null);
+        }
+        await fetchPurchases();
+        await customAlert({
+          title: 'Compra Anulada',
+          message: json.data?.cashReverted
+            ? 'Compra anulada: el stock fue revertido y el efectivo volvió a tu Caja del Día.'
+            : json.data?.closedShiftNotice
+            ? 'Compra anulada y stock revertido. Nota: el egreso pertenecía a un turno de caja ya cerrado.'
+            : 'Compra anulada y stock revertido exitosamente.',
+          variant: 'success',
+        });
+      } else {
+        await customAlert({
+          title: 'No se pudo anular',
+          message: json.error?.message || 'Error al anular la compra.',
+          variant: 'danger',
+        });
+      }
+    } finally {
+      setCancellingPurchaseId(null);
     }
   };
 
@@ -585,7 +651,14 @@ export function PurchasesView() {
                       const dateStr = format(new Date(p.purchaseDate), "dd/MM/yyyy HH:mm", { locale: es });
                       return (
                         <tr key={p.id} className="hover:bg-muted/20 transition-colors">
-                          <td className="py-3 px-4 font-bold text-foreground">{p.purchaseNumber}</td>
+                          <td className="py-3 px-4 font-bold text-foreground">
+                            <span>{p.purchaseNumber}</span>
+                            {p.status === 'CANCELLED' && (
+                              <span className="ml-1.5 inline-block px-1.5 py-0.5 rounded bg-red-500/15 border border-red-500/30 text-red-400 text-[9px] font-bold">
+                                ANULADA
+                              </span>
+                            )}
+                          </td>
                           <td className="py-3 px-4 text-accent font-bold">
                             <span>{p.invoiceNumber}</span>
                             {p.withoutInvoice && (
@@ -625,14 +698,28 @@ export function PurchasesView() {
                             {formatCurrencyPYG(Number(p.grandTotal))}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <button
-                              type="button"
-                              onClick={() => setSelectedPurchase(p)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0d121c] border border-card-border hover:border-primary text-muted-foreground hover:text-primary transition-colors text-[11px]"
-                            >
-                              <Eye className="w-3 h-3" />
-                              <span>Ver Detalle</span>
-                            </button>
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setSelectedPurchase(p)}
+                                className="inline-flex items-center gap-1 px-2.5 py-1 rounded bg-[#0d121c] border border-card-border hover:border-primary text-muted-foreground hover:text-primary transition-colors text-[11px]"
+                              >
+                                <Eye className="w-3 h-3" />
+                                <span>Ver Detalle</span>
+                              </button>
+                              {isAdmin && p.status !== 'CANCELLED' && (
+                                <button
+                                  type="button"
+                                  disabled={cancellingPurchaseId === p.id}
+                                  onClick={() => handleCancelPurchase(p)}
+                                  title="Anular compra, revertir stock y devolver egreso de caja abierta"
+                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-400 transition-colors text-[11px] disabled:opacity-50"
+                                >
+                                  <Ban className="w-3 h-3" />
+                                  <span>{cancellingPurchaseId === p.id ? 'Anulando...' : 'Anular'}</span>
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       );
@@ -802,7 +889,15 @@ export function PurchasesView() {
               </button>
             </div>
 
-            <form onSubmit={handleSavePurchase} className="p-5 overflow-y-auto space-y-4 flex-1 text-xs">
+            <form
+              onSubmit={handleSavePurchase}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+                  e.preventDefault();
+                }
+              }}
+              className="p-5 overflow-y-auto space-y-4 flex-1 text-xs"
+            >
               {/* Buscador de Proveedores + Chips de Acceso Rápido */}
               <div className="space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1275,7 +1370,7 @@ export function PurchasesView() {
                               : 'bg-card border-card-border text-muted-foreground hover:text-foreground'
                           }`}
                         >
-                          No (Pago Propio / Fuera de Caja)
+                          No (Tarjeta / Transferencia / Propio)
                         </button>
                       </div>
                     </div>
@@ -1583,7 +1678,20 @@ export function PurchasesView() {
               </p>
             )}
 
-            <div className="flex justify-end pt-2 border-t border-card-border">
+            <div className="flex justify-between items-center pt-2 border-t border-card-border">
+              {isAdmin && selectedPurchase.status !== 'CANCELLED' ? (
+                <button
+                  type="button"
+                  disabled={cancellingPurchaseId === selectedPurchase.id}
+                  onClick={() => handleCancelPurchase(selectedPurchase)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-xs text-red-400 font-semibold disabled:opacity-50"
+                >
+                  <Ban className="w-3.5 h-3.5" />
+                  <span>{cancellingPurchaseId === selectedPurchase.id ? 'Anulando...' : 'Anular Compra'}</span>
+                </button>
+              ) : (
+                <span />
+              )}
               <button
                 type="button"
                 onClick={() => setSelectedPurchase(null)}

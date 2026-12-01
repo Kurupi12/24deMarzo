@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useSearchParams } from 'next/navigation';
 import { PosTerminal } from './pos-terminal';
 import { SalesHistoryTable } from './sales-history-table';
@@ -11,10 +11,15 @@ import { ScheduledOrdersPanel } from './scheduled-orders-panel';
 import { ScheduledOrdersAlertBanner } from './scheduled-orders-alert-banner';
 import { QuotationsPanel } from './quotations-panel';
 import { EditSaleCustomerModal } from './edit-sale-customer-modal';
-import { ReceiptText, History, Landmark, DollarSign, Receipt, CheckCircle2, BookOpen, Calendar, FileSpreadsheet, Lock } from 'lucide-react';
+import { ReceiptText, History, Landmark, DollarSign, Receipt, CheckCircle2, BookOpen, Calendar, FileSpreadsheet, Lock, Ban, X, Loader2 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { useAuth } from '@/lib/auth/auth-context';
+import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 
 export function BillingView() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
+  const { alert: customAlert } = useCustomDialog();
   const searchParams = useSearchParams();
   const initialTab = (searchParams.get('tab') as any) || 'pos';
   const [activeTab, setActiveTab] = useState<'pos' | 'history' | 'quotations' | 'shifts' | 'accounts' | 'scheduled'>(initialTab);
@@ -26,7 +31,11 @@ export function BillingView() {
     onConfirm: () => Promise<void>;
   } | null>(null);
   const [confirmingPreview, setConfirmingPreview] = useState(false);
+  const confirmingPreviewRef = useRef(false);
   const [saleToEditCustomer, setSaleToEditCustomer] = useState<any>(null);
+  const [saleToCancel, setSaleToCancel] = useState<any>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const [cancellingSale, setCancellingSale] = useState(false);
   const [quotationForPos, setQuotationForPos] = useState<any>(null);
   const [isCashShiftOpen, setIsCashShiftOpen] = useState<boolean | null>(null);
 
@@ -45,13 +54,52 @@ export function BillingView() {
   const fetchSales = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/v1/billing/sales?limit=30');
+      const res = await fetch('/api/v1/billing/sales?limit=60');
       const json = await res.json();
       if (json.success) setSales(json.data || []);
     } finally {
       setLoading(false);
     }
   }, []);
+
+  const handleConfirmCancelSale = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!saleToCancel || cancellingSale) return;
+    setCancellingSale(true);
+    try {
+      const res = await fetch(`/api/v1/billing/sales/${saleToCancel.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: cancelReason.trim() || 'Anulada por Dirección' }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setSaleToCancel(null);
+        setCancelReason('');
+        await fetchSales();
+        await fetchCashShiftStatus();
+        await customAlert({
+          title: 'Venta Anulada',
+          message: 'El comprobante quedó marcado como ANULADO y la mercadería regresó automáticamente al stock.',
+          variant: 'success',
+        });
+      } else {
+        await customAlert({
+          title: 'No se pudo anular',
+          message: json.error?.message || 'Error al anular la venta.',
+          variant: 'danger',
+        });
+      }
+    } catch {
+      await customAlert({
+        title: 'Error de Red',
+        message: 'No se pudo conectar con el servidor.',
+        variant: 'danger',
+      });
+    } finally {
+      setCancellingSale(false);
+    }
+  };
 
   useEffect(() => {
     fetchSales();
@@ -271,6 +319,13 @@ export function BillingView() {
           loading={loading}
           onViewInvoice={setSelectedSaleForDetail}
           onEditCustomer={setSaleToEditCustomer}
+          onCancelSale={(s) => {
+            setCancelReason('');
+            setSaleToCancel(s);
+          }}
+          canCancelSale={(s) =>
+            isAdmin || (!s.invoice && (s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO'))
+          }
         />
       ) : activeTab === 'shifts' ? (
         <CashShiftPanel
@@ -298,10 +353,13 @@ export function BillingView() {
         onConfirmAndProcess={
           previewState
             ? async () => {
+                if (confirmingPreviewRef.current) return;
+                confirmingPreviewRef.current = true;
                 setConfirmingPreview(true);
                 try {
                   await previewState.onConfirm();
                 } finally {
+                  confirmingPreviewRef.current = false;
                   setConfirmingPreview(false);
                 }
               }
@@ -332,6 +390,73 @@ export function BillingView() {
           }
         }}
       />
+
+      {/* Modal para Anular Venta y Devolver Stock */}
+      {saleToCancel && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
+          <div className="bg-card border border-red-500/30 rounded-xl shadow-2xl max-w-md w-full overflow-hidden">
+            <div className="p-4 bg-[#0b0e14] border-b border-card-border flex items-center justify-between">
+              <div className="flex items-center gap-2 text-red-400">
+                <Ban className="w-4 h-4" />
+                <h3 className="text-sm font-bold">Anular Venta {saleToCancel.saleNumber}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSaleToCancel(null)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmCancelSale} className="p-4 space-y-3 text-xs">
+              <div className="p-3 rounded-lg bg-[#0d121c] border border-card-border space-y-1">
+                <p className="font-semibold text-foreground">{saleToCancel.customerName}</p>
+                <p className="text-muted-foreground font-mono">
+                  Total: <strong className="text-red-400">{formatCurrencyPYG(Number(saleToCancel.grandTotal))}</strong> &bull;{' '}
+                  {saleToCancel.paymentCondition} ({String(saleToCancel.paymentMethod || '').replace(/_/g, ' ')})
+                </p>
+                <p className="text-[11px] text-amber-300/90 pt-1">
+                  La mercadería volverá automáticamente al stock y la venta quedará marcada como ANULADA en historial y caja actual.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                  Motivo de anulación (para auditoría):
+                </label>
+                <input
+                  type="text"
+                  value={cancelReason}
+                  onChange={(e) => setCancelReason(e.target.value)}
+                  placeholder="Ej: Venta cargada dos veces / error de cliente"
+                  autoFocus
+                  className="w-full bg-[#0d121c] border border-card-border rounded-md px-3 py-2 text-xs text-foreground focus:outline-none focus:border-red-400"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-card-border">
+                <button
+                  type="button"
+                  onClick={() => setSaleToCancel(null)}
+                  disabled={cancellingSale}
+                  className="px-3 py-1.5 rounded-lg border border-card-border text-muted-foreground hover:text-foreground"
+                >
+                  Volver
+                </button>
+                <button
+                  type="submit"
+                  disabled={cancellingSale}
+                  className="px-4 py-1.5 rounded-lg bg-red-600 hover:bg-red-500 text-white font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  {cancellingSale ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Ban className="w-3.5 h-3.5" />}
+                  <span>{cancellingSale ? 'Anulando...' : 'Confirmar Anulación'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

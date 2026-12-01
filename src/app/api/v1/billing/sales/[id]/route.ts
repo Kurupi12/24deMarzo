@@ -127,24 +127,25 @@ export async function DELETE(
       );
     }
 
-    if (sale.invoice) {
+    const isAdmin = sessionUser?.role === 'SUPER_ADMIN' || sessionUser?.role === 'ADMIN';
+    const isCreditOrLibreta =
+      sale.paymentCondition === 'A_CUENTA' || sale.paymentCondition === 'CREDITO';
+
+    if ((sale.invoice || !isCreditOrLibreta) && !isAdmin) {
       return NextResponse.json(
         createErrorResponse(
-          'Este pedido ya tiene Factura Electrónica SIFEN emitida y no puede anularse desde libreta.',
-          'INVOICED_FORBIDDEN'
+          'Solo Dirección puede anular ventas al contado o comprobantes con factura emitida.',
+          'FORBIDDEN'
         ),
-        { status: 400 }
+        { status: 403 }
       );
     }
 
-    if (sale.paymentCondition !== 'A_CUENTA' && sale.paymentCondition !== 'CREDITO') {
-      return NextResponse.json(
-        createErrorResponse('Solo se pueden anular pedidos de cuenta corriente / libreta sin facturar.', 'FORBIDDEN'),
-        { status: 400 }
-      );
-    }
-
-    const cleanReason = rawReason || 'Pedido cancelado o no entregado desde libreta';
+    const cleanReason =
+      rawReason ||
+      (isCreditOrLibreta
+        ? 'Pedido cancelado o no entregado desde libreta'
+        : 'Venta anulada por Dirección (error o duplicado)');
     let actorId = sessionUser?.id;
     let actorLabel = sessionUser ? `${sessionUser.name} (${sessionUser.role})` : '';
     if (!actorId) {
@@ -210,14 +211,23 @@ export async function DELETE(
                 totalCost: qty * Number(item.unitPrice) * 0.7,
                 previousStock: prevStock,
                 newStock,
-                referenceType: 'ANULACION_LIBRETA',
+                referenceType: isCreditOrLibreta ? 'ANULACION_LIBRETA' : 'ANULACION_VENTA',
                 referenceId: sale.id,
-                notes: `Devolución de stock por anulación de pedido en libreta ${sale.saleNumber} (${actorLabel}): ${cleanReason}`,
+                notes: `Devolución de stock por anulación de ${
+                  isCreditOrLibreta ? 'pedido en libreta' : 'venta'
+                } ${sale.saleNumber} (${actorLabel}): ${cleanReason}`,
                 userId: actorId,
               },
             });
           }
         }
+      }
+
+      if (sale.invoice) {
+        await tx.invoice.update({
+          where: { id: sale.invoice.id },
+          data: { sifenStatus: 'CANCELLED' },
+        });
       }
 
       return tx.sale.update({
@@ -229,6 +239,7 @@ export async function DELETE(
         },
         include: {
           items: { include: { product: true } },
+          invoice: true,
           project: true,
         },
       });
@@ -237,7 +248,7 @@ export async function DELETE(
     return NextResponse.json(
       createSuccessResponse({
         deleted: true,
-        mode: 'LIBRETA_CANCELLED_STOCK_RESTORED',
+        mode: isCreditOrLibreta ? 'LIBRETA_CANCELLED_STOCK_RESTORED' : 'SALE_CANCELLED_STOCK_RESTORED',
         sale: cancelledSale,
       })
     );

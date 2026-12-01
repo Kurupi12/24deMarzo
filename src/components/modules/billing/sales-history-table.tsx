@@ -1,19 +1,52 @@
 'use client';
 
-import React from 'react';
+import React, { useState, useEffect } from 'react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
-import { Receipt, QrCode, CheckCircle2, Eye, Pencil, MapPin, ExternalLink } from 'lucide-react';
+import {
+  CheckCircle2,
+  Eye,
+  Pencil,
+  MapPin,
+  ExternalLink,
+  Ban,
+  ChevronLeft,
+  ChevronRight,
+} from 'lucide-react';
 
 interface SalesHistoryProps {
   sales: any[];
   loading: boolean;
   onViewInvoice: (sale: any) => void;
   onEditCustomer?: (sale: any) => void;
+  onCancelSale?: (sale: any) => void;
+  canCancelSale?: (sale: any) => boolean;
 }
 
-export function SalesHistoryTable({ sales, loading, onViewInvoice, onEditCustomer }: SalesHistoryProps) {
+export function SalesHistoryTable({
+  sales,
+  loading,
+  onViewInvoice,
+  onEditCustomer,
+  onCancelSale,
+  canCancelSale,
+}: SalesHistoryProps) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+
+  const totalPages = Math.max(1, Math.ceil(sales.length / pageSize));
+
+  useEffect(() => {
+    setPage(1);
+  }, [sales.length, pageSize]);
+
+  useEffect(() => {
+    if (page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [page, totalPages]);
+
   if (loading) {
     return (
       <div className="bg-card border border-card-border rounded-lg p-12 text-center text-xs text-muted-foreground font-mono">
@@ -30,48 +63,113 @@ export function SalesHistoryTable({ sales, loading, onViewInvoice, onEditCustome
     );
   }
 
+  const startIndex = (page - 1) * pageSize;
+  const visibleSales = sales.slice(startIndex, startIndex + pageSize);
+
+  const renderPaginationBar = () => (
+    <div className="bg-[#0d121c] px-4 py-2 border-card-border flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground font-mono">
+      <div className="flex items-center gap-3">
+        <span>
+          Mostrando <strong className="text-foreground">{startIndex + 1}-{Math.min(startIndex + pageSize, sales.length)}</strong> de{' '}
+          <strong className="text-foreground">{sales.length}</strong>
+        </span>
+        <label className="flex items-center gap-1.5 text-[11px]">
+          <span>Por pantalla:</span>
+          <select
+            value={pageSize}
+            onChange={(e) => setPageSize(Number(e.target.value))}
+            className="bg-card border border-card-border rounded px-1.5 py-0.5 text-foreground text-[11px]"
+          >
+            <option value={10}>10</option>
+            <option value={20}>20</option>
+            <option value={50}>50</option>
+          </select>
+        </label>
+      </div>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          onClick={() => setPage((p) => Math.max(1, p - 1))}
+          disabled={page <= 1}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-card border border-card-border hover:border-primary text-foreground disabled:opacity-40 text-[11px]"
+        >
+          <ChevronLeft className="w-3.5 h-3.5" />
+          <span>Ant.</span>
+        </button>
+        <span className="px-2 text-[11px]">
+          Pág. <strong className="text-foreground">{page}</strong> / {totalPages}
+        </span>
+        <button
+          type="button"
+          onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+          disabled={page >= totalPages}
+          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-card border border-card-border hover:border-primary text-foreground disabled:opacity-40 text-[11px]"
+        >
+          <span>Sig.</span>
+          <ChevronRight className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
+  );
+
   return (
     <div className="bg-card border border-card-border rounded-lg overflow-hidden flex flex-col">
+      <div className="border-b border-card-border">{renderPaginationBar()}</div>
+
       <div className="overflow-x-auto">
         <table className="w-full text-left text-xs">
           <thead className="bg-[#0d121c] border-b border-card-border text-[11px] font-mono uppercase text-muted-foreground">
             <tr>
-              <th className="py-2.5 px-3">Comprobante</th>
-              <th className="py-2.5 px-3">Cliente / RUC</th>
-              <th className="py-2.5 px-3">Obra / Despacho</th>
-              <th className="py-2.5 px-3">Fecha y Hora</th>
-              <th className="py-2.5 px-3">Pago</th>
-              <th className="py-2.5 px-3 text-right">IVA 10%</th>
-              <th className="py-2.5 px-3 text-right">Total Factura</th>
-              <th className="py-2.5 px-3 text-center">Estado SIFEN</th>
-              <th className="py-2.5 px-3 text-center">DTE</th>
+              <th className="py-2 px-2.5">Comprobante</th>
+              <th className="py-2 px-2.5">Cliente / RUC</th>
+              <th className="py-2 px-2.5">Obra / Despacho</th>
+              <th className="py-2 px-2.5">Fecha</th>
+              <th className="py-2 px-2.5">Pago</th>
+              <th className="py-2 px-2.5 text-right">Total</th>
+              <th className="py-2 px-2.5 text-center">Estado</th>
+              <th className="py-2 px-2.5 text-center sticky right-0 bg-[#0d121c] border-l border-card-border z-10">
+                Acciones
+              </th>
             </tr>
           </thead>
           <tbody className="divide-y divide-card-border font-mono text-muted-foreground">
-            {sales.map((s) => {
-              const dateStr = format(new Date(s.createdAt), "dd/MM/yyyy HH:mm", { locale: es });
+            {visibleSales.map((s) => {
+              const dateStr = format(new Date(s.createdAt), 'dd/MM HH:mm', { locale: es });
               const invoice = s.invoice;
+              const allowCancel =
+                onCancelSale &&
+                s.status !== 'CANCELLED' &&
+                (!canCancelSale || canCancelSale(s));
 
               return (
                 <tr key={s.id} className="hover:bg-muted/20 transition-colors">
-                  <td className="py-2.5 px-3">
+                  <td className="py-2 px-2.5 whitespace-nowrap">
                     <span className="font-bold text-foreground block">{s.saleNumber}</span>
-                    <span className="text-[10px] text-muted-foreground font-mono">{invoice?.invoiceNumber || 'Sin Factura'}</span>
+                    <span className="text-[10px] text-muted-foreground font-mono">
+                      {invoice?.invoiceNumber || 'Sin Factura'}
+                    </span>
                   </td>
-                  <td className="py-2.5 px-3 font-sans">
-                    <p className="font-medium text-foreground truncate max-w-xs">{s.customerName}</p>
-                    <p className="text-[11px] text-muted-foreground font-mono">{s.customerRuc}</p>
+                  <td className="py-2 px-2.5 font-sans">
+                    <p className="font-medium text-foreground truncate max-w-[190px]">{s.customerName}</p>
+                    <p className="text-[10.5px] text-muted-foreground font-mono">{s.customerRuc}</p>
                     {s.customerAddress ? (
-                      <p className="text-[11px] text-muted-foreground truncate max-w-xs">{s.customerAddress}</p>
+                      <p className="text-[10.5px] text-muted-foreground truncate max-w-[190px]">{s.customerAddress}</p>
                     ) : (
-                      <p className="text-[11px] text-amber-400/80 italic">Dirección pendiente</p>
+                      <p className="text-[10.5px] text-amber-400/80 italic">Dirección pendiente</p>
                     )}
                     {(s.googleMapsUrl || s.project?.googleMapsUrl) && (
                       <a
-                        href={(s.googleMapsUrl || s.project?.googleMapsUrl).startsWith('http') ? (s.googleMapsUrl || s.project?.googleMapsUrl) : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(s.googleMapsUrl || s.project?.googleMapsUrl)}`}
+                        href={
+                          (s.googleMapsUrl || s.project?.googleMapsUrl).startsWith('http')
+                            ? s.googleMapsUrl || s.project?.googleMapsUrl
+                            : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                                s.googleMapsUrl || s.project?.googleMapsUrl
+                              )}`
+                        }
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline font-mono mt-0.5"
+                        className="inline-flex items-center gap-1 text-[10.5px] text-primary hover:underline font-mono mt-0.5"
                       >
                         <MapPin className="w-3 h-3" />
                         <span>Maps</span>
@@ -79,9 +177,12 @@ export function SalesHistoryTable({ sales, loading, onViewInvoice, onEditCustome
                       </a>
                     )}
                   </td>
-                  <td className="py-2.5 px-3 text-[11px] font-sans">
+                  <td className="py-2 px-2.5 text-[11px] font-sans">
                     {s.project ? (
-                      <span className="inline-block px-1.5 py-0.5 rounded bg-primary/10 border border-primary/20 text-primary font-semibold text-[10px] truncate max-w-[140px]" title={s.project.address}>
+                      <span
+                        className="inline-block px-1.5 py-0.5 rounded bg-primary/10 border border-primary/20 text-primary font-semibold text-[10px] truncate max-w-[120px]"
+                        title={s.project.address}
+                      >
                         {s.project.name}
                       </span>
                     ) : (
@@ -91,22 +192,27 @@ export function SalesHistoryTable({ sales, loading, onViewInvoice, onEditCustome
                       {s.driver ? `Chofer: ${s.driver.firstName}` : 'Sin chofer'}
                     </span>
                   </td>
-                  <td className="py-2.5 px-3 text-[11px]">{dateStr}</td>
-                  <td className="py-2.5 px-3 text-[11px] font-sans">
+                  <td className="py-2 px-2.5 text-[10.5px] whitespace-nowrap">{dateStr}</td>
+                  <td className="py-2 px-2.5 text-[11px] font-sans">
                     <span className="block text-foreground">{s.paymentCondition}</span>
-                    <span className="text-[10px] text-muted-foreground">{s.paymentMethod.replace(/_/g, ' ')}</span>
+                    <span className="text-[10px] text-muted-foreground">
+                      {s.paymentMethod.replace(/_/g, ' ')}
+                    </span>
                     {s.status === 'CANCELLED' && s.deliveryNotes ? (
                       <span
-                        className="block text-[9.5px] font-mono text-danger/90 truncate max-w-[200px] mt-0.5"
+                        className="block text-[9.5px] font-mono text-danger/90 truncate max-w-[160px] mt-0.5"
                         title={s.deliveryNotes}
                       >
                         {s.deliveryNotes}
                       </span>
                     ) : s.paymentReference ? (
-                      <span className="block text-[9.5px] font-mono text-blue-400 font-semibold truncate max-w-[120px]" title="Comprobante de Transferencia">
+                      <span
+                        className="block text-[9.5px] font-mono text-blue-400 font-semibold truncate max-w-[120px]"
+                        title="Comprobante de Transferencia"
+                      >
                         Ref: {s.paymentReference}
                       </span>
-                    ) : s.paymentMethod === 'TRANSFERENCIA_BANCARIA' && s.paymentCondition !== 'A_CUENTA' ? (
+                    ) : s.paymentMethod === 'TRANSFERENCIA_BANCARIA' && s.paymentCondition !== 'A_CUENTA' && s.status !== 'CANCELLED' ? (
                       <button
                         type="button"
                         onClick={() => onEditCustomer?.(s)}
@@ -118,16 +224,16 @@ export function SalesHistoryTable({ sales, loading, onViewInvoice, onEditCustome
                       </button>
                     ) : null}
                   </td>
-                  <td className="py-2.5 px-3 text-right text-primary font-medium">
-                    {formatCurrencyPYG(Number(s.vat10Amount))}
-                  </td>
-                  <td className="py-2.5 px-3 text-right font-bold text-foreground">
+                  <td className="py-2 px-2.5 text-right font-bold text-foreground whitespace-nowrap">
                     {formatCurrencyPYG(Number(s.grandTotal))}
+                    <span className="block text-[9.5px] text-primary font-normal">
+                      IVA: {formatCurrencyPYG(Number(s.vat10Amount))}
+                    </span>
                   </td>
-                  <td className="py-2.5 px-3 text-center">
+                  <td className="py-2 px-2.5 text-center whitespace-nowrap">
                     {s.status === 'CANCELLED' ? (
                       <span
-                        title={s.deliveryNotes || 'Pedido anulado y stock devuelto'}
+                        title={s.deliveryNotes || 'Venta anulada y stock devuelto'}
                         className="inline-flex items-center gap-1 text-[10px] text-danger bg-danger/10 px-2 py-0.5 rounded border border-danger/30 font-bold"
                       >
                         ANULADO
@@ -138,16 +244,16 @@ export function SalesHistoryTable({ sales, loading, onViewInvoice, onEditCustome
                       </span>
                     )}
                   </td>
-                  <td className="py-2.5 px-3 text-center">
-                    <div className="inline-flex items-center gap-1.5">
-                      {onEditCustomer && (
+                  <td className="py-2 px-2.5 text-center sticky right-0 bg-card border-l border-card-border z-10 whitespace-nowrap">
+                    <div className="inline-flex items-center gap-1">
+                      {onEditCustomer && s.status !== 'CANCELLED' && (
                         <button
                           type="button"
                           onClick={() => onEditCustomer(s)}
-                          title="Completar o editar RUC, Dirección y Google Maps"
-                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#0d121c] border border-card-border hover:border-amber-400 text-muted-foreground hover:text-amber-300 transition-colors text-xs"
+                          title="Completar o editar RUC, Dirección, Comprobante y Google Maps"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-card-border hover:border-amber-400 text-muted-foreground hover:text-amber-300 transition-colors text-[11px]"
                         >
-                          <Pencil className="w-3.5 h-3.5" />
+                          <Pencil className="w-3 h-3" />
                           <span>Editar</span>
                         </button>
                       )}
@@ -155,11 +261,22 @@ export function SalesHistoryTable({ sales, loading, onViewInvoice, onEditCustome
                         type="button"
                         onClick={() => onViewInvoice(s)}
                         title="Ver factura o comprobante"
-                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded bg-[#0d121c] border border-card-border hover:border-primary text-muted-foreground hover:text-primary transition-colors text-xs"
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-card-border hover:border-primary text-muted-foreground hover:text-primary transition-colors text-[11px]"
                       >
-                        <Eye className="w-3.5 h-3.5" />
-                        <span>Ver DTE</span>
+                        <Eye className="w-3 h-3" />
+                        <span>Ver</span>
                       </button>
+                      {allowCancel && (
+                        <button
+                          type="button"
+                          onClick={() => onCancelSale(s)}
+                          title="Anular venta y devolver mercadería al stock"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 border border-red-500/30 hover:bg-red-500/20 text-red-400 transition-colors text-[11px]"
+                        >
+                          <Ban className="w-3 h-3" />
+                          <span>Anular</span>
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>
@@ -169,11 +286,7 @@ export function SalesHistoryTable({ sales, loading, onViewInvoice, onEditCustome
         </table>
       </div>
 
-      <div className="bg-[#0d121c] px-4 py-2 border-t border-card-border flex items-center justify-between text-xs text-muted-foreground font-mono">
-        <span>Comprobantes emitidos: <strong className="text-foreground">{sales.length}</strong></span>
-        <span>Homologación SIFEN: Versión Kuatia 1.5.0</span>
-      </div>
+      <div className="border-t border-card-border">{renderPaginationBar()}</div>
     </div>
   );
 }
-

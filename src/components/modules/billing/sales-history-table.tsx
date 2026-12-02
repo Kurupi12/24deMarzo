@@ -13,6 +13,7 @@ import {
   Ban,
   ChevronLeft,
   ChevronRight,
+  ShieldCheck,
 } from 'lucide-react';
 
 interface SalesHistoryProps {
@@ -20,6 +21,7 @@ interface SalesHistoryProps {
   loading: boolean;
   onViewInvoice: (sale: any) => void;
   onEditCustomer?: (sale: any) => void;
+  onIssueInvoice?: (sale: any) => void;
   onCancelSale?: (sale: any) => void;
   canCancelSale?: (sale: any) => boolean;
 }
@@ -29,6 +31,7 @@ export function SalesHistoryTable({
   loading,
   onViewInvoice,
   onEditCustomer,
+  onIssueInvoice,
   onCancelSale,
   canCancelSale,
 }: SalesHistoryProps) {
@@ -164,8 +167,8 @@ export function SalesHistoryTable({
                           (s.googleMapsUrl || s.project?.googleMapsUrl).startsWith('http')
                             ? s.googleMapsUrl || s.project?.googleMapsUrl
                             : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
-                                s.googleMapsUrl || s.project?.googleMapsUrl
-                              )}`
+                              s.googleMapsUrl || s.project?.googleMapsUrl
+                            )}`
                         }
                         target="_blank"
                         rel="noopener noreferrer"
@@ -309,6 +312,20 @@ export function SalesHistoryTable({
                   </td>
                   <td className="py-2 px-2.5 text-center sticky right-0 bg-card border-l border-card-border z-10 whitespace-nowrap">
                     <div className="inline-flex items-center gap-1">
+                      {onIssueInvoice &&
+                        s.status !== 'CANCELLED' &&
+                        s.status !== 'QUOTATION' &&
+                        (!invoice || invoice.sifenStatus === 'CANCELLED') && (
+                          <button
+                            type="button"
+                            onClick={() => onIssueInvoice(s)}
+                            title="Emitir Factura Electrónica SIFEN sobre esta venta sin volver a descontar stock"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-primary/15 border border-primary/40 hover:bg-primary/25 text-primary transition-colors text-[11px] font-semibold"
+                          >
+                            <ShieldCheck className="w-3 h-3" />
+                            <span>Emitir Factura</span>
+                          </button>
+                        )}
                       {onEditCustomer && s.status !== 'CANCELLED' && (
                         <button
                           type="button"

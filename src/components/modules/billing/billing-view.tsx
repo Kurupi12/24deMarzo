@@ -11,6 +11,7 @@ import { ScheduledOrdersPanel } from './scheduled-orders-panel';
 import { ScheduledOrdersAlertBanner } from './scheduled-orders-alert-banner';
 import { QuotationsPanel } from './quotations-panel';
 import { EditSaleCustomerModal } from './edit-sale-customer-modal';
+import { EmitSaleInvoiceModal } from './emit-sale-invoice-modal';
 import { ReceiptText, History, Landmark, DollarSign, Receipt, CheckCircle2, BookOpen, Calendar, FileSpreadsheet, Lock, Ban, X, Loader2 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { useAuth } from '@/lib/auth/auth-context';
@@ -33,6 +34,8 @@ export function BillingView() {
   const [confirmingPreview, setConfirmingPreview] = useState(false);
   const confirmingPreviewRef = useRef(false);
   const [saleToEditCustomer, setSaleToEditCustomer] = useState<any>(null);
+  const [saleToIssueInvoice, setSaleToIssueInvoice] = useState<any>(null);
+  const [detailInitialDoc, setDetailInitialDoc] = useState<'delivery_order' | 'invoice'>('delivery_order');
   const [saleToCancel, setSaleToCancel] = useState<any>(null);
   const [cancelReason, setCancelReason] = useState('');
   const [cancellingSale, setCancellingSale] = useState(false);
@@ -304,6 +307,7 @@ export function BillingView() {
             fetchSales();
             fetchCashShiftStatus();
             if (sale) {
+              setDetailInitialDoc('delivery_order');
               setSelectedSaleForDetail(sale);
             }
           }}
@@ -320,8 +324,12 @@ export function BillingView() {
         <SalesHistoryTable
           sales={sales}
           loading={loading}
-          onViewInvoice={setSelectedSaleForDetail}
+          onViewInvoice={(s) => {
+            setDetailInitialDoc('delivery_order');
+            setSelectedSaleForDetail(s);
+          }}
           onEditCustomer={setSaleToEditCustomer}
+          onIssueInvoice={setSaleToIssueInvoice}
           onCancelSale={(s) => {
             setCancelReason('');
             setSaleToCancel(s);
@@ -353,6 +361,7 @@ export function BillingView() {
         isOpen={!!(previewState || selectedSaleForDetail)}
         isPreviewOnly={!!previewState}
         confirmLoading={confirmingPreview}
+        initialDoc={previewState ? 'delivery_order' : detailInitialDoc}
         onConfirmAndProcess={
           previewState
             ? async () => {
@@ -374,10 +383,27 @@ export function BillingView() {
             setPreviewState(null);
           } else {
             setSelectedSaleForDetail(null);
+            setDetailInitialDoc('delivery_order');
           }
         }}
         onEditCustomer={(sale) => {
           setSaleToEditCustomer(sale);
+        }}
+        onIssueInvoice={(sale) => {
+          setSaleToIssueInvoice(sale);
+        }}
+      />
+
+      {/* Modal para Emitir Factura Posterior (sin doble descuento de stock) */}
+      <EmitSaleInvoiceModal
+        sale={saleToIssueInvoice}
+        isOpen={!!saleToIssueInvoice}
+        onClose={() => setSaleToIssueInvoice(null)}
+        onInvoiced={(updatedSale) => {
+          setSaleToIssueInvoice(null);
+          fetchSales();
+          setDetailInitialDoc('invoice');
+          setSelectedSaleForDetail(updatedSale);
         }}
       />
 

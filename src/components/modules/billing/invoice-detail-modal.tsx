@@ -16,6 +16,7 @@ import {
   FileDown,
   MessageCircle,
   Loader2,
+  Lock,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { DeliveryOrderA4 } from './delivery-order-a4';
@@ -29,6 +30,7 @@ interface InvoiceDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   onEditCustomer?: (sale: any) => void;
+  onIssueInvoice?: (sale: any) => void;
   isPreviewOnly?: boolean;
   onConfirmAndProcess?: () => void;
   confirmLoading?: boolean;
@@ -40,6 +42,7 @@ export function InvoiceDetailModal({
   isOpen,
   onClose,
   onEditCustomer,
+  onIssueInvoice,
   isPreviewOnly = false,
   onConfirmAndProcess,
   confirmLoading = false,
@@ -61,6 +64,14 @@ export function InvoiceDetailModal({
   const invoice = sale.invoice;
   const isQuotation = sale.status === 'QUOTATION';
   const isPendingReservation = Boolean(sale.isScheduled && sale.deliveryStatus !== 'DELIVERED');
+  const blockPreviewExport = Boolean(isPreviewOnly && !isQuotation);
+  const canIssueInvoiceNow = Boolean(
+    onIssueInvoice &&
+      !isPreviewOnly &&
+      !isQuotation &&
+      sale.status !== 'CANCELLED' &&
+      (!invoice || invoice.sifenStatus === 'CANCELLED')
+  );
   const mapsLink = sale.googleMapsUrl || sale.project?.googleMapsUrl;
 
   const formatDate = (dateStr: string) => {
@@ -131,6 +142,7 @@ export function InvoiceDetailModal({
   };
 
   const handlePrint = (mode: 'delivery_order' | 'invoice') => {
+    if (blockPreviewExport) return;
     const desc = getDocumentDescriptor(mode);
     printElementById(desc.elementId, {
       paperSize: desc.paperSize,
@@ -139,6 +151,7 @@ export function InvoiceDetailModal({
   };
 
   const handleDownloadPdf = async (mode: 'delivery_order' | 'invoice', alsoOpenWhatsApp = false) => {
+    if (blockPreviewExport) return;
     const desc = getDocumentDescriptor(mode);
     setExportingPdf(true);
     setPdfNotice(null);
@@ -178,7 +191,7 @@ export function InvoiceDetailModal({
   return (
     <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 overflow-y-auto">
       <div className="relative bg-card border border-card-border rounded-xl w-full max-w-4xl shadow-2xl overflow-hidden flex flex-col max-h-[94vh]">
-        
+
         {/* Cabecera Principal del Modal (no imprimible) */}
         <div className="flex items-center justify-between p-3 sm:p-4 border-b border-card-border bg-[#0b0e14] no-print">
           <div className="flex items-center gap-2.5">
@@ -190,8 +203,8 @@ export function InvoiceDetailModal({
                 {isPreviewOnly
                   ? 'Vista Previa Pendiente (Sin Guardar Todavía)'
                   : isQuotation
-                  ? `Presupuesto Cotizado • ${sale.saleNumber}`
-                  : `Documentos de Venta Emitidos • ${sale.saleNumber}`}
+                    ? `Presupuesto Cotizado • ${sale.saleNumber}`
+                    : `Documentos de Venta Emitidos • ${sale.saleNumber}`}
               </h3>
               <p className="text-xs font-mono text-muted-foreground">
                 {sale.customerName} &bull; Total: <strong className="text-emerald-400">{formatCurrencyPYG(Number(sale.grandTotal))}</strong>
@@ -211,6 +224,17 @@ export function InvoiceDetailModal({
                 <span>Maps</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
+            )}
+            {canIssueInvoiceNow && (
+              <button
+                type="button"
+                onClick={() => onIssueInvoice?.(sale)}
+                className="px-2.5 py-1.5 rounded-lg border border-primary/50 bg-primary/15 text-primary hover:bg-primary/25 text-xs font-semibold flex items-center gap-1.5"
+                title="Emitir Factura Electrónica SIFEN sobre esta venta ya procesada (sin descontar stock doble)"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>Emitir Factura SIFEN</span>
+              </button>
             )}
             {!isPreviewOnly && onEditCustomer && (
               <button
@@ -236,7 +260,15 @@ export function InvoiceDetailModal({
         {isPreviewOnly && (
           <div className="px-4 py-2.5 bg-amber-500/15 border-b border-amber-500/30 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-300 no-print">
             <span>
-              <strong>Operación pendiente de confirmación:</strong> Si cerrás con la <strong>X</strong>, no se guarda nada y todos tus datos cargados se conservan intactos.
+              {isQuotation ? (
+                <>
+                  <strong>Vista previa de presupuesto:</strong> Podés imprimir o enviar el PDF sin procesar ni mover stock. Si cerrás con la <strong>X</strong>, tus datos cargados se conservan.
+                </>
+              ) : (
+                <>
+                  <strong>Operación pendiente de confirmación:</strong> Para imprimir o descargar el acuse de venta o factura, primero debés confirmar y procesar el pedido. Si cerrás con la <strong>X</strong>, no se guarda nada y tus datos se conservan.
+                </>
+              )}
             </span>
             {onConfirmAndProcess && (
               <button
@@ -259,19 +291,18 @@ export function InvoiceDetailModal({
             <button
               type="button"
               onClick={() => setActiveDoc('delivery_order')}
-              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                activeDoc === 'delivery_order'
+              className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${activeDoc === 'delivery_order'
                   ? 'bg-primary text-white shadow-sm'
                   : 'text-muted-foreground hover:text-foreground'
-              }`}
+                }`}
             >
               {isQuotation ? <FileSpreadsheet className="w-3.5 h-3.5" /> : <Truck className="w-3.5 h-3.5" />}
               <span>
                 {isQuotation
                   ? 'Presupuesto Formal (A4)'
                   : isPendingReservation
-                  ? 'Comprobante de Reserva & Seña (A4)'
-                  : 'Comprobante / Orden de Entrega (A4 Duplicado)'}
+                    ? 'Comprobante de Reserva & Seña (A4)'
+                    : 'Comprobante / Orden de Entrega (A4 Duplicado)'}
               </span>
             </button>
 
@@ -279,11 +310,10 @@ export function InvoiceDetailModal({
               <button
                 type="button"
                 onClick={() => setActiveDoc('invoice')}
-                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${
-                  activeDoc === 'invoice'
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${activeDoc === 'invoice'
                     ? 'bg-primary text-white shadow-sm'
                     : 'text-muted-foreground hover:text-foreground'
-                }`}
+                  }`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>{invoice ? 'Factura Electrónica SIFEN' : 'Ticket Térmico (Sin Factura)'}</span>
@@ -293,61 +323,69 @@ export function InvoiceDetailModal({
 
           {/* Botones de Acción */}
           <div className="flex flex-wrap items-center gap-2">
-            {(() => {
-              const mode = activeDoc === 'delivery_order' || isQuotation ? 'delivery_order' : 'invoice';
-              return (
-                <>
-                  <button
-                    type="button"
-                    disabled={exportingPdf}
-                    onClick={() => handleDownloadPdf(mode, false)}
-                    className="px-3.5 py-2 bg-[#0d121c] hover:bg-[#172133] text-sky-300 border border-sky-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow transition-all disabled:opacity-50"
-                    title="Descargar este documento en archivo PDF"
-                  >
-                    {exportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
-                    <span>Descargar PDF</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    disabled={exportingPdf}
-                    onClick={() => handleDownloadPdf(mode, true)}
-                    className="px-3.5 py-2 bg-emerald-700/20 hover:bg-emerald-700/35 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow transition-all disabled:opacity-50"
-                    title="Descargar PDF y abrir WhatsApp para enviarlo al cliente"
-                  >
-                    <MessageCircle className="w-4 h-4" />
-                    <span>WhatsApp (PDF)</span>
-                  </button>
-                </>
-              );
-            })()}
-
-            {activeDoc === 'delivery_order' || isQuotation ? (
-              <button
-                type="button"
-                onClick={() => handlePrint('delivery_order')}
-                className={`px-4 py-2 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-lg transition-all ${
-                  isQuotation ? 'bg-cyan-600 hover:bg-cyan-500' : 'bg-emerald-600 hover:bg-emerald-500'
-                }`}
-              >
-                <Printer className="w-4 h-4" />
-                <span>
-                  {isQuotation
-                    ? 'Imprimir Presupuesto (A4)'
-                    : isPendingReservation
-                    ? 'Imprimir Comprobante de Reserva (A4 Duplicado)'
-                    : 'Imprimir Comprobante de Entrega (A4 Duplicado)'}
-                </span>
-              </button>
+            {blockPreviewExport ? (
+              <div className="px-3 py-2 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-xs font-medium flex items-center gap-1.5">
+                <Lock className="w-3.5 h-3.5 shrink-0" />
+                <span>Imprimir y PDF habilitados solo tras confirmar el pedido</span>
+              </div>
             ) : (
-              <button
-                type="button"
-                onClick={() => handlePrint('invoice')}
-                className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-lg transition-all"
-              >
-                <Printer className="w-4 h-4" />
-                <span>{invoice ? 'Imprimir Factura SIFEN' : 'Imprimir Ticket Térmico'}</span>
-              </button>
+              <>
+                {(() => {
+                  const mode = activeDoc === 'delivery_order' || isQuotation ? 'delivery_order' : 'invoice';
+                  return (
+                    <>
+                      <button
+                        type="button"
+                        disabled={exportingPdf}
+                        onClick={() => handleDownloadPdf(mode, false)}
+                        className="px-3.5 py-2 bg-[#0d121c] hover:bg-[#172133] text-sky-300 border border-sky-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow transition-all disabled:opacity-50"
+                        title="Descargar este documento en archivo PDF"
+                      >
+                        {exportingPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <FileDown className="w-4 h-4" />}
+                        <span>Descargar PDF</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={exportingPdf}
+                        onClick={() => handleDownloadPdf(mode, true)}
+                        className="px-3.5 py-2 bg-emerald-700/20 hover:bg-emerald-700/35 text-emerald-300 border border-emerald-500/40 rounded-lg text-xs font-semibold flex items-center gap-1.5 shadow transition-all disabled:opacity-50"
+                        title="Descargar PDF y abrir WhatsApp para enviarlo al cliente"
+                      >
+                        <MessageCircle className="w-4 h-4" />
+                        <span>WhatsApp (PDF)</span>
+                      </button>
+                    </>
+                  );
+                })()}
+
+                {activeDoc === 'delivery_order' || isQuotation ? (
+                  <button
+                    type="button"
+                    onClick={() => handlePrint('delivery_order')}
+                    className={`px-4 py-2 text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-lg transition-all ${isQuotation ? 'bg-cyan-600 hover:bg-cyan-500' : 'bg-emerald-600 hover:bg-emerald-500'
+                      }`}
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>
+                      {isQuotation
+                        ? 'Imprimir Presupuesto (A4)'
+                        : isPendingReservation
+                          ? 'Imprimir Comprobante de Reserva (A4 Duplicado)'
+                          : 'Imprimir Comprobante de Entrega (A4 Duplicado)'}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => handlePrint('invoice')}
+                    className="px-4 py-2 bg-primary hover:bg-primary-hover text-white rounded-lg text-xs font-semibold flex items-center gap-2 shadow-lg transition-all"
+                  >
+                    <Printer className="w-4 h-4" />
+                    <span>{invoice ? 'Imprimir Factura SIFEN' : 'Imprimir Ticket Térmico'}</span>
+                  </button>
+                )}
+              </>
             )}
 
             <button
@@ -386,8 +424,8 @@ export function InvoiceDetailModal({
                   {isQuotation
                     ? 'Vista Previa: Presupuesto de Materiales en A4 (NO descuenta stock)'
                     : isPendingReservation
-                    ? 'Vista Previa: Comprobante de Reserva & Seña (Original + Duplicado en A4)'
-                    : 'Vista Previa: 2 órdenes en 1 hoja A4 (Original Superior + Duplicado Inferior)'}
+                      ? 'Vista Previa: Comprobante de Reserva & Seña (Original + Duplicado en A4)'
+                      : 'Vista Previa: 2 órdenes en 1 hoja A4 (Original Superior + Duplicado Inferior)'}
                 </span>
               </div>
               <div className="w-full overflow-x-auto pb-2">
@@ -478,8 +516,8 @@ export function InvoiceDetailModal({
                     {sale.paymentCondition === 'A_CUENTA' || sale.paymentCondition === 'CREDITO'
                       ? sale.accountPaymentStatus === 'PAID'
                         ? `${sale.paymentCondition.replace(/_/g, ' ')} • PAGADO (${(sale.settledPaymentMethods || [])
-                            .map((m: string) => m.replace(/_/g, ' '))
-                            .join(', ') || 'PAGADO'})`
+                          .map((m: string) => m.replace(/_/g, ' '))
+                          .join(', ') || 'PAGADO'})`
                         : `${sale.paymentCondition.replace(/_/g, ' ')} (Pendiente de pago)`
                       : `${sale.paymentCondition?.replace(/_/g, ' ')} (${sale.paymentMethod?.replace(/_/g, ' ') || 'EFECTIVO'})`}
                   </span>

@@ -96,6 +96,9 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
             <h1 className="text-sm font-extrabold tracking-wider uppercase font-serif text-black leading-none">
               Depósito 4 de Marzo
             </h1>
+            <p className="text-[8.5px] font-extrabold text-black tracking-wide uppercase mt-0.5">
+              DOME E.A.S.
+            </p>
             <p className="text-[8px] font-semibold text-neutral-800 tracking-tight mt-0.5">
               MATERIALES DE CONSTRUCCIÓN &bull; ALQUILER DE CONTENEDORES
             </p>
@@ -222,20 +225,19 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
                   &bull; <strong>Refinanciación de Sobregiro a Cuotas:</strong>{' '}
                   {settlement.financedLoans && settlement.financedLoans.length > 0
                     ? settlement.financedLoans
-                        .map((fl: any) => {
-                          const startStr = fl.firstDeductionDate
-                            ? new Date(fl.firstDeductionDate).toLocaleDateString('es-PY', {
-                                day: '2-digit',
-                                month: '2-digit',
-                                year: 'numeric',
-                                timeZone: 'UTC',
-                              })
-                            : null;
-                          return `${fl.loanNumber ? `(${fl.loanNumber}) ` : ''}${
-                            startStr ? `A amortizar desde el ${startStr}` : 'A amortizar desde la prox. semana'
+                      .map((fl: any) => {
+                        const startStr = fl.firstDeductionDate
+                          ? new Date(fl.firstDeductionDate).toLocaleDateString('es-PY', {
+                            day: '2-digit',
+                            month: '2-digit',
+                            year: 'numeric',
+                            timeZone: 'UTC',
+                          })
+                          : null;
+                        return `${fl.loanNumber ? `(${fl.loanNumber}) ` : ''}${startStr ? `A amortizar desde el ${startStr}` : 'A amortizar desde la prox. semana'
                           }`;
-                        })
-                        .join(' / ')
+                      })
+                      .join(' / ')
                     : 'A amortizar desde la prox. semana'}
                 </div>
                 <div className="col-span-2 text-center font-bold text-purple-800">
@@ -278,7 +280,7 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
         {/* ================= BLOQUE 5: CLÁUSULA DE CONFORMIDAD Y FIRMAS ================= */}
         <div className="border-t border-black pt-1 mt-1 text-[7.5px] text-neutral-800 leading-tight">
           <p className="italic text-justify">
-            Recibí de <strong>DEPÓSITO 4 DE MARZO</strong> la cantidad neta indicada de <strong>{formatCurrencyPYG(settlement.netPayable)}</strong> en concepto de pago de mis haberes de la semana correspondiente, manifestando mi expresa conformidad con los descuentos de adelantos y vales precedentemente detallados, no teniendo reclamo alguno que formular.
+            Recibí de <strong>DOME E.A.S. (Depósito 4 de Marzo)</strong> la cantidad neta indicada de <strong>{formatCurrencyPYG(settlement.netPayable)}</strong> en concepto de pago de mis haberes de la semana correspondiente, manifestando mi expresa conformidad con los descuentos de adelantos y vales precedentemente detallados, no teniendo reclamo alguno que formular.
           </p>
 
           <div className="grid grid-cols-2 gap-8 pt-6 pb-1 text-center font-mono text-[8px]">
@@ -293,9 +295,9 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
 
             <div>
               <div className="border-t border-black pt-0.5">
-                <span className="font-bold block uppercase">Depósito 4 de Marzo</span>
+                <span className="font-bold block uppercase">DOME E.A.S.</span>
                 <span className="text-[7.5px] text-neutral-700 font-sans">
-                  Administración / Pagaduría
+                  Depósito 4 de Marzo &bull; Administración / Pagaduría
                 </span>
               </div>
             </div>
@@ -310,7 +312,8 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
       id="printable-weekly-receipt"
       className="w-[210mm] max-w-[210mm] min-h-[155mm] mx-auto bg-white p-0 box-border flex flex-col justify-between overflow-hidden select-none"
     >
-      <style dangerouslySetInnerHTML={{ __html: `
+      <style dangerouslySetInnerHTML={{
+        __html: `
         @media print {
           @page {
             size: A4 portrait;

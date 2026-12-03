@@ -37,13 +37,54 @@ export async function POST(req: NextRequest) {
       userId = user.id;
     }
 
+    const rucTrim = String(customerRuc).trim();
+    const numAmount = Number(amount);
+
+    const [ordersAgg, paymentsAgg] = await Promise.all([
+      prisma.sale.aggregate({
+        where: {
+          customerRuc: rucTrim,
+          paymentCondition: { in: ['A_CUENTA', 'CREDITO'] },
+          status: { notIn: ['QUOTATION', 'CANCELLED'] },
+        },
+        _sum: { grandTotal: true },
+      }),
+      prisma.customerPayment.aggregate({
+        where: { customerRuc: rucTrim },
+        _sum: { amount: true },
+      }),
+    ]);
+
+    const currentBalance =
+      Number(ordersAgg._sum.grandTotal || 0) - Number(paymentsAgg._sum.amount || 0);
+
+    if (currentBalance <= 0) {
+      return NextResponse.json(
+        createErrorResponse(
+          'Esta cuenta ya no tiene saldo pendiente por cobrar. No se puede registrar otro pago para evitar saldos duplicados.',
+          'NO_PENDING_BALANCE'
+        ),
+        { status: 409 }
+      );
+    }
+
+    if (numAmount > currentBalance) {
+      return NextResponse.json(
+        createErrorResponse(
+          `El monto ingresado (${numAmount.toLocaleString('es-PY')} Gs.) supera el saldo pendiente actual (${currentBalance.toLocaleString('es-PY')} Gs.). Verificá no estar duplicando un pago.`,
+          'AMOUNT_EXCEEDS_BALANCE'
+        ),
+        { status: 422 }
+      );
+    }
+
     // Exigir turno de caja abierto para registrar cobros en libreta
     const openShift = await requireOpenCashShift(prisma);
 
     const payment = await createCustomerAccountPayment(prisma, {
-      customerRuc,
+      customerRuc: rucTrim,
       customerName: customerName || 'Cliente',
-      amount: Number(amount),
+      amount: numAmount,
       paymentMethod: paymentMethod || 'EFECTIVO',
       paymentReference,
       cashShiftId: openShift.id,

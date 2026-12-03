@@ -30,6 +30,7 @@ import {
   History,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { useAuth } from '@/lib/auth/auth-context';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 import { downloadElementAsPdf, openWhatsAppShareWindow } from '@/shared/utils/pdf-export';
 import { AccountStatementA4, getOrderProjectLabel } from './account-statement-a4';
@@ -75,7 +76,10 @@ export function CustomerAccountsPanel({
   isCashShiftOpen?: boolean | null;
   onGoToShifts?: () => void;
 }) {
-  const { alert: customAlert } = useCustomDialog();
+  const { user } = useAuth();
+  const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
+  const { alert: customAlert, confirm: customConfirm } = useCustomDialog();
+  const [deletingPaymentId, setDeletingPaymentId] = useState<string | null>(null);
   const [accounts, setAccounts] = useState<CustomerAccountSummary[]>([]);
   const [cancelledOrders, setCancelledOrders] = useState<CancelledOrderAudit[]>([]);
   const [loading, setLoading] = useState(true);
@@ -209,6 +213,51 @@ export function CustomerAccountsPanel({
       });
     } finally {
       setCancellingOrder(false);
+    }
+  };
+
+  const handleDeletePayment = async (pay: any) => {
+    if (!isAdmin || deletingPaymentId) return;
+    const confirmed = await customConfirm({
+      title: `Anular Recibo ${pay.receiptNumber}`,
+      message: `¿Confirmás eliminar el recibo ${pay.receiptNumber} por ${formatCurrencyPYG(Number(pay.amount))}? El saldo pendiente de la cuenta corriente se recalculará automáticamente.`,
+      confirmText: 'Sí, Eliminar Recibo',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
+    setDeletingPaymentId(pay.id);
+    try {
+      const res = await fetch(`/api/v1/billing/customer-accounts/payment/${pay.id}`, {
+        method: 'DELETE',
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        await Promise.all([
+          fetchAccounts(),
+          selectedRuc ? fetchDetail(selectedRuc) : Promise.resolve(),
+        ]);
+        await customAlert({
+          title: 'Recibo Eliminado',
+          message: `Se eliminó el recibo ${pay.receiptNumber}. El saldo de la cuenta quedó actualizado.`,
+          variant: 'success',
+        });
+      } else {
+        await customAlert({
+          title: 'No se pudo eliminar',
+          message: json.error?.message || 'Error al eliminar el recibo de pago.',
+          variant: 'danger',
+        });
+      }
+    } catch {
+      await customAlert({
+        title: 'Error de Red',
+        message: 'No se pudo conectar con el servidor.',
+        variant: 'danger',
+      });
+    } finally {
+      setDeletingPaymentId(null);
     }
   };
 
@@ -684,7 +733,7 @@ export function CustomerAccountsPanel({
 
                     <div className="text-right">
                       <span className="text-[9px] font-mono text-muted-foreground uppercase block">
-                        Saldo Pendiente
+                        {acc.currentBalance < 0 ? 'Saldo a Favor (Revisar)' : 'Saldo Pendiente'}
                       </span>
                       <span
                         className={`text-sm font-mono font-bold ${
@@ -692,7 +741,7 @@ export function CustomerAccountsPanel({
                             ? 'text-amber-400'
                             : acc.currentBalance === 0
                             ? 'text-muted-foreground'
-                            : 'text-emerald-400'
+                            : 'text-red-400'
                         }`}
                       >
                         {formatCurrencyPYG(acc.currentBalance)}
@@ -1146,22 +1195,36 @@ export function CustomerAccountsPanel({
                                           {formatCurrencyPYG(Number(pay.amount))}
                                         </td>
                                         <td className="py-2 px-3 text-center">
-                                          <button
-                                            type="button"
-                                            onClick={() =>
-                                              setReceiptModalState({
-                                                payment: pay,
-                                                customerAddress: selectedDetail.customer?.address || null,
-                                                customerPhone: selectedDetail.customer?.phone || null,
-                                                remainingBalanceAfter: selectedDetail.currentBalance,
-                                              })
-                                            }
-                                            className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 text-[10px] font-semibold transition-colors"
-                                            title="Ver, descargar en PDF o imprimir recibo de dinero"
-                                          >
-                                            <Printer className="w-3 h-3" />
-                                            <span>Recibo / PDF</span>
-                                          </button>
+                                          <div className="inline-flex items-center gap-1.5">
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                setReceiptModalState({
+                                                  payment: pay,
+                                                  customerAddress: selectedDetail.customer?.address || null,
+                                                  customerPhone: selectedDetail.customer?.phone || null,
+                                                  remainingBalanceAfter: selectedDetail.currentBalance,
+                                                })
+                                              }
+                                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 text-[10px] font-semibold transition-colors"
+                                              title="Ver, descargar en PDF o imprimir recibo de dinero"
+                                            >
+                                              <Printer className="w-3 h-3" />
+                                              <span>Recibo / PDF</span>
+                                            </button>
+                                            {isAdmin && (
+                                              <button
+                                                type="button"
+                                                disabled={deletingPaymentId === pay.id}
+                                                onClick={() => handleDeletePayment(pay)}
+                                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-[10px] font-semibold transition-colors disabled:opacity-50"
+                                                title="Eliminar recibo duplicado o mal cargado"
+                                              >
+                                                <Trash2 className="w-3 h-3" />
+                                                <span>{deletingPaymentId === pay.id ? '...' : 'Anular'}</span>
+                                              </button>
+                                            )}
+                                          </div>
                                         </td>
                                       </tr>
                                     );

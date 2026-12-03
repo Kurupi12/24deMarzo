@@ -8,13 +8,14 @@ import { CreateEmployeeModal } from './create-employee-modal';
 import { EditEmployeeModal } from './edit-employee-modal';
 import { WeeklySettlementPanel } from './weekly-settlement-panel';
 import { LoansManager } from './loans-manager';
-import { Users, UserPlus, ScanFace, DollarSign, Wallet, ReceiptText, Coins } from 'lucide-react';
+import { AguinaldoPanel } from './aguinaldo-panel';
+import { Users, UserPlus, ScanFace, DollarSign, Wallet, ReceiptText, Coins, Gift } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 
 export function HrView() {
   const { confirm, alert } = useCustomDialog();
-  const [activeTab, setActiveTab] = useState<'employees' | 'settlement' | 'loans' | 'biometrics'>('employees');
+  const [activeTab, setActiveTab] = useState<'employees' | 'settlement' | 'loans' | 'aguinaldo' | 'biometrics'>('employees');
   const [employees, setEmployees] = useState<any[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -163,7 +164,7 @@ export function HrView() {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-card-border pb-2">
+      <div className="flex flex-wrap items-center gap-2 border-b border-card-border pb-2">
         <button
           type="button"
           onClick={() => setActiveTab('employees')}
@@ -205,6 +206,19 @@ export function HrView() {
 
         <button
           type="button"
+          onClick={() => setActiveTab('aguinaldo')}
+          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+            activeTab === 'aguinaldo'
+              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold'
+              : 'text-muted-foreground hover:text-foreground'
+          }`}
+        >
+          <Gift className="w-3.5 h-3.5" />
+          <span>Aguinaldo Anual</span>
+        </button>
+
+        <button
+          type="button"
           onClick={() => setActiveTab('biometrics')}
           className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
             activeTab === 'biometrics'
@@ -235,6 +249,8 @@ export function HrView() {
           initialIsOverdraft={loanPrefill?.isOverdraft}
           initialFirstDeductionDate={loanPrefill?.firstDeductionDate}
         />
+      ) : activeTab === 'aguinaldo' ? (
+        <AguinaldoPanel />
       ) : (
         <AttendanceMonitor />
       )}

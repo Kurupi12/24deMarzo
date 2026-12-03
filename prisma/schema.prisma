@@ -53,6 +53,7 @@ model User {
   createdReminders    LocalReminder[]      @relation("ReminderCreator")
   targetedReminders   LocalReminder[]      @relation("ReminderTarget")
   closedSettlements   WeeklySettlementClose[] @relation("SettlementCloser")
+  aguinaldoPayments   AguinaldoPayment[] @relation("AguinaldoPayer")
 
   createdAt     DateTime    @default(now())
   updatedAt     DateTime    @updatedAt
@@ -584,6 +585,7 @@ model Employee {
   attendances     AttendanceRecord[]
   drivenSales     Sale[]             @relation("SaleDriver")
   secondaryDrivenSales Sale[]        @relation("SaleSecondaryDriver")
+  aguinaldoPayments AguinaldoPayment[]
 
   createdAt       DateTime           @default(now())
   updatedAt       DateTime           @updatedAt
@@ -763,6 +765,34 @@ model AttendanceRecord {
   @@index([employeeId, recordedAt])
   @@index([recordedAt])
   @@map("attendance_records")
+}
+
+model AguinaldoPayment {
+  id               String        @id @default(uuid())
+  receiptNumber    String        @unique // Ej: AGU-2026-0001
+  employeeId       String
+  year             Int
+  periodStart      DateTime
+  periodEnd        DateTime
+  annualEarned     Decimal       @db.Decimal(14, 2) // Total ganado en el año antes de ausencias
+  absenceDays      Int           @default(0)        // Días de ausencia descontados en el año
+  absenceDeduction Decimal       @default(0) @db.Decimal(14, 2) // Monto descontado por ausencias
+  netEarned        Decimal       @db.Decimal(14, 2) // Total computable en el año (annualEarned - absenceDeduction)
+  amount           Decimal       @db.Decimal(14, 2) // Aguinaldo abonado (netEarned / 12 o ajuste final)
+  paymentMethod    PaymentMethod @default(EFECTIVO) // EFECTIVO o TRANSFERENCIA_BANCARIA desde Administración
+  paymentReference String?                          // N° comprobante si es transferencia bancaria
+  notes            String?
+  paidById         String?
+  paidBy           User?         @relation("AguinaldoPayer", fields: [paidById], references: [id], onDelete: SetNull)
+  paidAt           DateTime      @default(now())
+
+  employee         Employee      @relation(fields: [employeeId], references: [id], onDelete: Restrict)
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+
+  @@unique([employeeId, year])
+  @@index([year])
+  @@map("aguinaldo_payments")
 }
 
 // ------------------------------------------------------------------------------

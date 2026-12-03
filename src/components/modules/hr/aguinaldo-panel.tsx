@@ -18,7 +18,15 @@ import {
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
+import { DateInputPY } from '@/components/common/date-input-py';
 import { AguinaldoReceiptModal, AguinaldoReceiptData } from './aguinaldo-receipt-a4';
+
+function formatIsoDMY(val: string | Date): string {
+  const iso = typeof val === 'string' ? val.slice(0, 10) : new Date(val).toISOString().slice(0, 10);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+  if (!m) return String(val || '');
+  return `${m[3]}/${m[2]}/${m[1]}`;
+}
 
 interface AguinaldoEmployeeRow {
   employeeId: string;
@@ -151,6 +159,25 @@ export function AguinaldoPanel() {
     }
     const netEarned = Math.max(0, annual - deduction);
     setFinalAmountInput(String(Math.round(netEarned / 12)));
+  };
+
+  const recalculateForPeriod = (nextStartIso: string, nextEndIso: string) => {
+    if (!payTarget) return;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(nextStartIso) || !/^\d{4}-\d{2}-\d{2}$/.test(nextEndIso)) return;
+    const s = new Date(`${nextStartIso}T00:00:00Z`);
+    const e = new Date(`${nextEndIso}T00:00:00Z`);
+    if (isNaN(s.getTime()) || isNaN(e.getTime()) || e < s) return;
+
+    const totalDaysInYear = (year % 4 === 0 && year % 100 !== 0) || year % 400 === 0 ? 366 : 365;
+    const daysWorked = Math.min(totalDaysInYear, Math.floor((e.getTime() - s.getTime()) / 86400000) + 1);
+    const fullYearSalary =
+      payTarget.weeklySalary > 0
+        ? Math.round(payTarget.weeklySalary * 52)
+        : Math.round(payTarget.baseSalary * 12);
+    const ratio = daysWorked >= totalDaysInYear ? 1 : daysWorked / totalDaysInYear;
+    const nextAnnualStr = String(Math.round(fullYearSalary * ratio));
+    setAnnualEarnedInput(nextAnnualStr);
+    recalculateFromInputs(nextAnnualStr, absenceDaysInput, absenceDeductionInput);
   };
 
   const openReceiptForRow = (row: AguinaldoEmployeeRow) => {
@@ -421,8 +448,8 @@ export function AguinaldoPanel() {
                   const earnedDisplay = paid ? paid.annualEarned : row.annualEarnedSuggested;
                   const absDaysDisplay = paid ? paid.absenceDays : row.absenceDaysSuggested;
                   const aguinaldoDisplay = paid ? paid.amount : row.aguinaldoSuggested;
-                  const startFmt = new Date(`${(paid ? String(paid.periodStart).slice(0, 10) : row.periodStart)}T12:00:00Z`).toLocaleDateString('es-PY');
-                  const endFmt = new Date(`${(paid ? String(paid.periodEnd).slice(0, 10) : row.periodEnd)}T12:00:00Z`).toLocaleDateString('es-PY');
+                  const startFmt = formatIsoDMY(paid ? paid.periodStart : row.periodStart);
+                  const endFmt = formatIsoDMY(paid ? paid.periodEnd : row.periodEnd);
 
                   return (
                     <tr key={row.employeeId} className="hover:bg-muted/15 transition-colors">
@@ -563,26 +590,30 @@ export function AguinaldoPanel() {
                 <div className="grid grid-cols-2 gap-2.5">
                   <div>
                     <label className="block text-[11px] font-mono text-muted-foreground mb-1">
-                      Inicio Período en {year}
+                      Inicio Período en {year} (DD/MM/AAAA)
                     </label>
-                    <input
-                      type="date"
+                    <DateInputPY
                       required
                       value={periodStart}
-                      onChange={(e) => setPeriodStart(e.target.value)}
-                      className="w-full bg-[#0d121c] border border-card-border rounded-md px-2.5 py-1.5 font-mono text-foreground focus:outline-none focus:border-primary"
+                      onChange={(iso) => {
+                        setPeriodStart(iso);
+                        recalculateForPeriod(iso, periodEnd);
+                      }}
+                      className="bg-[#0d121c] border border-card-border rounded-md px-2.5 py-1.5 text-foreground focus:outline-none focus:border-primary"
                     />
                   </div>
                   <div>
                     <label className="block text-[11px] font-mono text-muted-foreground mb-1">
-                      Fin Período en {year}
+                      Fin Período en {year} (DD/MM/AAAA)
                     </label>
-                    <input
-                      type="date"
+                    <DateInputPY
                       required
                       value={periodEnd}
-                      onChange={(e) => setPeriodEnd(e.target.value)}
-                      className="w-full bg-[#0d121c] border border-card-border rounded-md px-2.5 py-1.5 font-mono text-foreground focus:outline-none focus:border-primary"
+                      onChange={(iso) => {
+                        setPeriodEnd(iso);
+                        recalculateForPeriod(periodStart, iso);
+                      }}
+                      className="bg-[#0d121c] border border-card-border rounded-md px-2.5 py-1.5 text-foreground focus:outline-none focus:border-primary"
                     />
                   </div>
                 </div>

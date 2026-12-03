@@ -31,21 +31,21 @@ export interface AguinaldoReceiptData {
 
 export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
   const formatDate = (val: string | Date) => {
+    const iso = typeof val === 'string' ? val.slice(0, 10) : new Date(val).toISOString().slice(0, 10);
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso);
+    if (m) return `${m[3]}/${m[2]}/${m[1]}`;
     const d = new Date(val);
     if (isNaN(d.getTime())) return String(val || '');
-    return d.toLocaleDateString('es-PY', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      timeZone: 'UTC',
-    });
+    const dd = String(d.getUTCDate()).padStart(2, '0');
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    const yyyy = d.getUTCFullYear();
+    return `${dd}/${mm}/${yyyy}`;
   };
 
-  const emissionDate = new Date(data.paidAt || new Date()).toLocaleDateString('es-PY', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  });
+  const emissionDt = new Date(data.paidAt || new Date());
+  const emissionDate = isNaN(emissionDt.getTime())
+    ? formatDate(new Date())
+    : `${String(emissionDt.getDate()).padStart(2, '0')}/${String(emissionDt.getMonth() + 1).padStart(2, '0')}/${emissionDt.getFullYear()}`;
 
   const totalInWords = numberToWordsPYG(data.amount);
   const paymentMethodLabel =

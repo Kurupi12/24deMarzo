@@ -84,6 +84,15 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (!orderToDispatch) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [orderToDispatch]);
+
   const openDispatchModal = (order: any) => {
     const isLibretaOrder = order.paymentCondition === 'A_CUENTA' || order.paymentCondition === 'CREDITO';
     setOrderToDispatch(order);
@@ -451,9 +460,9 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
 
       {/* ================= MODAL DE DESPACHO Y COBRO DE SALDO ================= */}
       {orderToDispatch && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 animate-in fade-in duration-150">
-          <div className="relative w-full max-w-lg bg-card border border-card-border rounded-xl shadow-2xl overflow-hidden">
-            <div className="p-4 border-b border-card-border bg-[#0b0e14] flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto overscroll-contain animate-in fade-in duration-150">
+          <div className="relative w-full max-w-lg bg-card border border-card-border rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] my-auto">
+            <div className="p-4 border-b border-card-border bg-[#0b0e14] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <Truck className="w-4 h-4 text-amber-400" />
                 <h3 className="text-sm font-semibold text-foreground">
@@ -469,7 +478,8 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
               </button>
             </div>
 
-            <form onSubmit={handleConfirmDispatch} className="p-4 space-y-3.5 text-xs font-sans">
+            <form onSubmit={handleConfirmDispatch} className="flex flex-col flex-1 min-h-0 text-xs font-sans">
+              <div className="p-4 space-y-3.5 overflow-y-auto overscroll-contain flex-1 min-h-0">
               <div className="p-2.5 rounded-lg bg-[#0d121c] border border-card-border font-mono text-[11px] space-y-0.5">
                 <div>Cliente: <strong className="text-foreground">{orderToDispatch.customerName}</strong> ({orderToDispatch.customerRuc})</div>
                 <div className="text-muted-foreground text-[10px]">
@@ -617,7 +627,9 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
                 </div>
               )}
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-card-border">
+              </div>
+
+              <div className="px-4 py-3 border-t border-card-border bg-[#0b0e14]/90 flex justify-end gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setOrderToDispatch(null)}

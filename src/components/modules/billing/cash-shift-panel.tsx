@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Landmark,
   Lock,
@@ -71,6 +71,8 @@ export function CashShiftPanel({
     diff: number;
     notes: string;
   } | null>(null);
+  const [mismatchNoteError, setMismatchNoteError] = useState(false);
+  const mismatchNotesInputRef = useRef<HTMLInputElement>(null);
 
   // Estados de Cierre
   const [showCloseModal, setShowCloseModal] = useState(false);
@@ -396,6 +398,7 @@ export function CashShiftPanel({
 
     // Si hay un saldo anterior registrado y NO coincide exactamente con el conteo físico:
     if (expectedPreviousClose !== null && finalAmount !== expectedPreviousClose) {
+      setMismatchNoteError(false);
       setMismatchOpeningData({
         declared: finalAmount,
         expected: expectedPreviousClose,
@@ -683,22 +686,37 @@ export function CashShiftPanel({
               </div>
             </div>
           )}
-          {/* Alerta de Apertura con Discrepancia Justificada si hubo diferencia al abrir */}
-          {currentShift.openingDifference && Number(currentShift.openingDifference) !== 0 && (
-            <div className="p-3.5 rounded-xl bg-warning/10 border border-warning/30 flex items-start gap-3 text-xs text-warning shadow-md">
-              <AlertTriangle className="w-5 h-5 shrink-0 text-warning mt-0.5" />
-              <div className="space-y-1 font-mono">
-                <p className="font-bold">
-                  Apertura Habilitada con Discrepancia Justificada: {Number(currentShift.openingDifference) > 0 ? '+' : ''}{formatCurrencyPYG(Number(currentShift.openingDifference))}
-                </p>
-                {currentShift.openingNotes && (
-                  <p className="text-[11px] text-muted-foreground font-sans">
-                    Motivo asentado para auditoría: <strong className="text-foreground">&ldquo;{currentShift.openingNotes}&rdquo;</strong>
-                  </p>
+          {/* Alerta de Apertura con Sobrante o Discrepancia Justificada */}
+          {currentShift.openingDifference && Number(currentShift.openingDifference) !== 0 && (() => {
+            const isOpeningSurplus = Number(currentShift.openingDifference) > 0;
+            return (
+              <div
+                className={`p-3.5 rounded-xl border flex items-start gap-3 text-xs shadow-md ${
+                  isOpeningSurplus
+                    ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
+                    : 'bg-warning/10 border-warning/30 text-warning'
+                }`}
+              >
+                {isOpeningSurplus ? (
+                  <Coins className="w-5 h-5 shrink-0 text-emerald-400 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 shrink-0 text-warning mt-0.5" />
                 )}
+                <div className="space-y-1 font-mono">
+                  <p className="font-bold">
+                    {isOpeningSurplus
+                      ? `Apertura Habilitada con Sobrante Justificado: +${formatCurrencyPYG(Number(currentShift.openingDifference))}`
+                      : `Apertura Habilitada con Discrepancia Justificada: ${formatCurrencyPYG(Number(currentShift.openingDifference))}`}
+                  </p>
+                  {currentShift.openingNotes && (
+                    <p className="text-[11px] text-muted-foreground font-sans">
+                      Motivo asentado para auditoría: <strong className="text-foreground">&ldquo;{currentShift.openingNotes}&rdquo;</strong>
+                    </p>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
+            );
+          })()}
 
           {/* Tarjetas Métricas en Vivo */}
           <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
@@ -1524,123 +1542,214 @@ export function CashShiftPanel({
       )}
 
       {/* MODAL: DISCREPANCIA EN APERTURA DE CAJA (RESOLUCIÓN DE CONTEO) */}
-      {mismatchOpeningData && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in duration-150">
-          <div className="bg-card border-2 border-warning/50 rounded-xl shadow-2xl max-w-lg w-full overflow-hidden p-6 space-y-4 font-mono text-xs">
-            <div className="flex items-start justify-between border-b border-card-border pb-3">
-              <div className="flex items-center gap-2.5">
-                <AlertTriangle className="w-5 h-5 text-warning shrink-0" />
-                <div>
-                  <h3 className="text-sm font-bold text-foreground font-sans">
-                    Discrepancia en Conteo Inicial de Caja
-                  </h3>
-                  <p className="text-[11px] text-muted-foreground font-mono">
-                    El monto físico declarado no coincide con el saldo de cierre anterior.
+      {mismatchOpeningData && (() => {
+        const isSurplus = mismatchOpeningData.diff > 0;
+        const surplusReasons = [
+          'Error de conteo en el cierre anterior',
+          'Monedas / sencillo extra en cajón',
+          'Vuelto no retirado del turno previo',
+        ];
+        const submitMismatchOpening = (e: React.FormEvent) => {
+          e.preventDefault();
+          if (!mismatchOpeningData.notes.trim()) {
+            setMismatchNoteError(true);
+            mismatchNotesInputRef.current?.focus();
+            return;
+          }
+          executeOpenShift(
+            mismatchOpeningData.declared,
+            mismatchOpeningData.notes.trim()
+          );
+        };
+
+        return (
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-in fade-in duration-150">
+            <form
+              onSubmit={submitMismatchOpening}
+              className={`bg-card border-2 rounded-xl shadow-2xl max-w-lg w-full overflow-hidden p-6 space-y-4 font-mono text-xs ${
+                isSurplus ? 'border-emerald-500/40' : 'border-warning/50'
+              }`}
+            >
+              <div className="flex items-start justify-between border-b border-card-border pb-3">
+                <div className="flex items-center gap-2.5">
+                  {isSurplus ? (
+                    <Coins className="w-5 h-5 text-emerald-400 shrink-0" />
+                  ) : (
+                    <AlertTriangle className="w-5 h-5 text-warning shrink-0" />
+                  )}
+                  <div>
+                    <h3 className="text-sm font-bold text-foreground font-sans">
+                      {isSurplus
+                        ? 'Sobrante Detectado al Abrir Caja'
+                        : 'Discrepancia: Faltante en Conteo Inicial'}
+                    </h3>
+                    <p className="text-[11px] text-muted-foreground font-mono">
+                      {isSurplus
+                        ? 'Hay efectivo de más respecto al cierre anterior. Podés abrir la caja indicando el motivo.'
+                        : 'El monto físico declarado es menor al saldo de cierre anterior.'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMismatchOpeningData(null)}
+                  className="text-muted-foreground hover:text-foreground p-1"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Aviso contextual según sea sobrante o faltante */}
+              <div
+                className={`p-3.5 rounded-lg border flex items-start gap-3 ${
+                  isSurplus
+                    ? 'bg-emerald-500/10 border-emerald-500/35 text-emerald-300'
+                    : 'bg-warning/15 border-warning/40 text-warning'
+                }`}
+              >
+                {isSurplus ? (
+                  <CheckCircle2 className="w-5 h-5 shrink-0 text-emerald-400 mt-0.5" />
+                ) : (
+                  <AlertTriangle className="w-5 h-5 shrink-0 text-warning mt-0.5" />
+                )}
+                <div className="space-y-1 font-sans text-xs">
+                  <p className="font-bold text-sm">
+                    {isSurplus
+                      ? `Hay +${formatCurrencyPYG(mismatchOpeningData.diff)} de más respecto al cierre anterior.`
+                      : `Faltan ${formatCurrencyPYG(Math.abs(mismatchOpeningData.diff))} respecto al cierre anterior.`}
+                  </p>
+                  <p className="text-muted-foreground text-xs leading-relaxed">
+                    {isSurplus
+                      ? 'Podés habilitar la caja normalmente ahora mismo: solo especificá brevemente por qué hay efectivo de más para que quede asentado en la auditoría.'
+                      : 'Para habilitar la caja con faltante, especificá el motivo obligatorio para la auditoría (ej. dinero retirado para vuelto o flete).'}
                   </p>
                 </div>
               </div>
-              <button
-                type="button"
-                onClick={() => setMismatchOpeningData(null)}
-                className="text-muted-foreground hover:text-foreground p-1"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            {/* Aviso Destacado de Advertencia */}
-            <div className="p-3.5 rounded-lg bg-warning/15 border border-warning/40 flex items-start gap-3 text-warning">
-              <AlertTriangle className="w-5 h-5 shrink-0 text-warning mt-0.5" />
-              <div className="space-y-1 font-sans text-xs">
-                <p className="font-bold text-sm">
-                  Se detectó una diferencia de {mismatchOpeningData.diff > 0 ? '+' : ''}{formatCurrencyPYG(mismatchOpeningData.diff)} respecto al cierre anterior.
-                </p>
-                <p className="text-muted-foreground text-xs leading-relaxed">
-                  Para habilitar la caja, debe ingresar el <strong>motivo obligatorio para la auditoría</strong> (Ej: &ldquo;Faltante de 50.000 Gs. retirado por Fátima anoche para cambio de flete&rdquo;).
-                </p>
-              </div>
-            </div>
-
-            {/* Tarjeta de Comparación */}
-            <div className="p-3.5 rounded-lg bg-[#0d121c] border border-card-border space-y-2">
-              <div className="flex justify-between items-center text-muted-foreground">
-                <span>Efectivo Contado Físicamente:</span>
-                <span className="text-foreground font-bold text-sm">
-                  {formatCurrencyPYG(mismatchOpeningData.declared)}
-                </span>
-              </div>
-              <div className="flex justify-between items-center text-muted-foreground">
-                <span>Saldo del Cierre Anterior:</span>
-                <span className="text-foreground font-bold text-sm">
-                  {formatCurrencyPYG(mismatchOpeningData.expected)}
-                </span>
-              </div>
-
-              <div className="pt-2 border-t border-card-border flex justify-between items-center text-sm font-bold">
-                <span>Diferencia Registrada:</span>
-                {mismatchOpeningData.diff < 0 ? (
-                  <span className="text-danger flex items-center gap-1">
-                    <AlertTriangle className="w-4 h-4" />
-                    Faltante: -{formatCurrencyPYG(Math.abs(mismatchOpeningData.diff))}
+              {/* Tarjeta de Comparación */}
+              <div className="p-3.5 rounded-lg bg-[#0d121c] border border-card-border space-y-2">
+                <div className="flex justify-between items-center text-muted-foreground">
+                  <span>Efectivo Contado Físicamente:</span>
+                  <span className="text-foreground font-bold text-sm">
+                    {formatCurrencyPYG(mismatchOpeningData.declared)}
                   </span>
-                ) : (
-                  <span className="text-accent flex items-center gap-1">
-                    <Plus className="w-4 h-4" />
-                    Sobrante: +{formatCurrencyPYG(mismatchOpeningData.diff)}
+                </div>
+                <div className="flex justify-between items-center text-muted-foreground">
+                  <span>Saldo del Cierre Anterior:</span>
+                  <span className="text-foreground font-bold text-sm">
+                    {formatCurrencyPYG(mismatchOpeningData.expected)}
                   </span>
+                </div>
+
+                <div className="pt-2 border-t border-card-border flex justify-between items-center text-sm font-bold">
+                  <span>Diferencia Registrada:</span>
+                  {mismatchOpeningData.diff < 0 ? (
+                    <span className="text-danger flex items-center gap-1">
+                      <AlertTriangle className="w-4 h-4" />
+                      Faltante: -{formatCurrencyPYG(Math.abs(mismatchOpeningData.diff))}
+                    </span>
+                  ) : (
+                    <span className="text-emerald-400 flex items-center gap-1">
+                      <Plus className="w-4 h-4" />
+                      Sobrante: +{formatCurrencyPYG(mismatchOpeningData.diff)}
+                    </span>
+                  )}
+                </div>
+              </div>
+
+              {isSurplus && (
+                <div className="space-y-1.5">
+                  <span className="block text-[10px] font-mono text-muted-foreground uppercase">
+                    Motivos rápidos (opcional, clic para completar):
+                  </span>
+                  <div className="flex flex-wrap gap-1.5">
+                    {surplusReasons.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => {
+                          setMismatchNoteError(false);
+                          setMismatchOpeningData({ ...mismatchOpeningData, notes: preset });
+                          mismatchNotesInputRef.current?.focus();
+                        }}
+                        className="px-2.5 py-1 rounded-md bg-emerald-500/10 border border-emerald-500/30 hover:bg-emerald-500/20 text-emerald-300 text-[11px] font-sans transition-colors"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <label
+                  className={`block text-[11px] font-mono font-semibold mb-1 ${
+                    isSurplus ? 'text-emerald-300' : 'text-warning'
+                  }`}
+                >
+                  {isSurplus
+                    ? 'Especificar por qué hay efectivo de más (Auditoría) *'
+                    : 'Motivo / Justificación obligatoria del faltante (Auditoría) *'}
+                </label>
+                <input
+                  ref={mismatchNotesInputRef}
+                  type="text"
+                  autoFocus
+                  value={mismatchOpeningData.notes}
+                  onChange={(e) => {
+                    if (e.target.value.trim()) setMismatchNoteError(false);
+                    setMismatchOpeningData({ ...mismatchOpeningData, notes: e.target.value });
+                  }}
+                  placeholder={
+                    isSurplus
+                      ? 'Ej: Error al contar monedas ayer (había 8.000 Gs y se cerró con 7.500 Gs)'
+                      : 'Ej: Faltante de 50.000 Gs. retirado anoche para cambio de flete'
+                  }
+                  className={`w-full bg-[#0d121c] border rounded-md px-3 py-2 text-foreground text-xs focus:outline-none ${
+                    mismatchNoteError
+                      ? 'border-danger focus:border-danger'
+                      : isSurplus
+                      ? 'border-emerald-500/40 focus:border-emerald-400'
+                      : 'border-warning/50 focus:border-warning'
+                  }`}
+                />
+                {mismatchNoteError && (
+                  <p className="text-[11px] font-sans text-danger mt-1">
+                    {isSurplus
+                      ? 'Escribí brevemente por qué hay dinero de más (o elegí una opción rápida arriba) para abrir la caja.'
+                      : 'Escribí el motivo del faltante antes de confirmar la apertura.'}
+                  </p>
                 )}
               </div>
-            </div>
 
-            <div>
-              <label className="block text-[11px] font-mono text-warning font-semibold mb-1">
-                Motivo / Justificación obligatoria para Auditoría *
-              </label>
-              <input
-                type="text"
-                autoFocus
-                value={mismatchOpeningData.notes}
-                onChange={(e) =>
-                  setMismatchOpeningData({ ...mismatchOpeningData, notes: e.target.value })
-                }
-                placeholder="Ej: Faltante de 50.000 Gs. retirado por Fátima anoche para cambio de flete"
-                className="w-full bg-[#0d121c] border border-warning/50 rounded-md px-3 py-2 text-foreground text-xs focus:outline-none focus:border-warning"
-              />
-            </div>
-
-            <div className="flex flex-col sm:flex-row items-center justify-end gap-2 pt-2 border-t border-card-border">
-              <button
-                type="button"
-                onClick={() => setMismatchOpeningData(null)}
-                className="w-full sm:w-auto px-4 py-2 rounded-lg border border-card-border bg-[#0d121c] text-muted-foreground hover:text-foreground text-xs font-semibold"
-              >
-                Recontar Billetes
-              </button>
-              <button
-                type="button"
-                disabled={loading || !mismatchOpeningData.notes.trim()}
-                onClick={() => {
-                  if (!mismatchOpeningData.notes.trim()) {
-                    customAlert({
-                      title: 'Justificación Requerida',
-                      message: 'Debe ingresar el motivo de la diferencia para poder habilitar la caja en el sistema.',
-                      variant: 'warning',
-                    });
-                    return;
-                  }
-                  executeOpenShift(
-                    mismatchOpeningData.declared,
-                    mismatchOpeningData.notes.trim()
-                  );
-                }}
-                className="w-full sm:w-auto px-4 py-2 rounded-lg bg-warning hover:bg-warning/80 text-black font-bold text-xs shadow-md transition-colors disabled:opacity-50"
-              >
-                Confirmar y Habilitar Caja
-              </button>
-            </div>
+              <div className="flex flex-col sm:flex-row items-center justify-end gap-2 pt-2 border-t border-card-border">
+                <button
+                  type="button"
+                  onClick={() => setMismatchOpeningData(null)}
+                  className="w-full sm:w-auto px-4 py-2 rounded-lg border border-card-border bg-[#0d121c] text-muted-foreground hover:text-foreground text-xs font-semibold"
+                >
+                  Recontar Billetes
+                </button>
+                <button
+                  type="submit"
+                  disabled={loading}
+                  className={`w-full sm:w-auto px-4 py-2 rounded-lg font-bold text-xs shadow-md transition-colors disabled:opacity-50 ${
+                    isSurplus
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                      : 'bg-warning hover:bg-warning/80 text-black'
+                  }`}
+                >
+                  {loading
+                    ? 'Habilitando...'
+                    : isSurplus
+                    ? 'Confirmar Motivo y Abrir Caja'
+                    : 'Confirmar y Habilitar Caja'}
+                </button>
+              </div>
+            </form>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* MODAL: INGRESO DE PIN DE SUPERVISOR (1126) PARA AUDITORÍA */}
       {showPinModal && (

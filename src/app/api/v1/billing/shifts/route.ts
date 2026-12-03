@@ -310,6 +310,17 @@ export async function POST(req: NextRequest) {
       const actualOpening = Number(openingBalance) || 0;
       const expectedOpening = lastClosed ? Number(lastClosed.closingBalance) : actualOpening;
       const openingDifference = actualOpening - expectedOpening;
+      const cleanOpeningNotes = openingNotes ? String(openingNotes).trim() : '';
+
+      if (openingDifference !== 0 && !cleanOpeningNotes) {
+        return NextResponse.json(
+          createErrorResponse(
+            'Debe especificar el motivo de la diferencia inicial (sobrante o faltante) para registrar la apertura en auditoría.',
+            'OPENING_NOTES_REQUIRED'
+          ),
+          { status: 422 }
+        );
+      }
 
       const newShift = await prisma.cashShift.create({
         data: {
@@ -318,7 +329,7 @@ export async function POST(req: NextRequest) {
           openingBalance: actualOpening,
           expectedOpeningBalance: expectedOpening,
           openingDifference,
-          openingNotes: openingNotes ? openingNotes.trim() : null,
+          openingNotes: cleanOpeningNotes || null,
           cashCountBreakdown: breakdown || null,
           isOpen: true,
         },

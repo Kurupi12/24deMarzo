@@ -20,18 +20,20 @@ export async function createCustomerAccountPayment(
   db: DbClient,
   input: CreateCustomerPaymentInput
 ) {
-  const lastPayment = await db.customerPayment.findFirst({
+  const existingReceipts = await db.customerPayment.findMany({
     where: { receiptNumber: { startsWith: 'REC-' } },
-    orderBy: { receiptNumber: 'desc' },
     select: { receiptNumber: true },
   });
 
-  let nextNum = 1;
-  if (lastPayment?.receiptNumber) {
-    const match = lastPayment.receiptNumber.match(/\d+/);
-    if (match) nextNum = parseInt(match[0], 10) + 1;
+  let maxNum = 0;
+  for (const row of existingReceipts) {
+    const match = /^REC-(\d+)$/.exec(row.receiptNumber);
+    if (match) {
+      const n = parseInt(match[1], 10);
+      if (n > maxNum) maxNum = n;
+    }
   }
-  const receiptNumber = `REC-${nextNum.toString().padStart(6, '0')}`;
+  const receiptNumber = `REC-${(maxNum + 1).toString().padStart(6, '0')}`;
 
   return db.customerPayment.create({
     data: {

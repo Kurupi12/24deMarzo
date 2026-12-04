@@ -4,6 +4,7 @@ import React from 'react';
 import { Scissors } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { numberToWordsPYG } from '@/shared/utils/number-to-words';
+import { calculateVatBreakdown } from '@/shared/utils/vat-calculator';
 import {
   formatPaymentBreakdownSummary,
   hasMissingTransferReference,
@@ -20,6 +21,23 @@ export function DeliveryOrderA4({ sale }: DeliveryOrderA4Props) {
   const isContado = sale.paymentCondition === 'CONTADO';
   const totalAmount = Number(sale.grandTotal || 0);
   const totalInWords = numberToWordsPYG(totalAmount);
+
+  const vatBreakdown =
+    sale.vat5Amount != null || sale.vat10Amount != null
+      ? {
+          vat5: Number(sale.vat5Amount || 0),
+          vat10: Number(sale.vat10Amount || 0),
+        }
+      : (() => {
+          const calc = calculateVatBreakdown(
+            (sale.items || []).map((it: any) => ({
+              total: Number(it.subtotal ?? Number(it.quantity || 0) * Number(it.unitPrice || 0)),
+              vatRate: it.vatRate || it.product?.vatRate || 'IVA_10',
+            }))
+          );
+          return { vat5: calc.vat5Amount, vat10: calc.vat10Amount };
+        })();
+  const totalVat = vatBreakdown.vat5 + vatBreakdown.vat10;
 
   // Formato de fecha y hora
   const saleDate = new Date(sale.createdAt || Date.now());
@@ -250,8 +268,16 @@ export function DeliveryOrderA4({ sale }: DeliveryOrderA4Props) {
           <div className="col-span-8 font-mono leading-tight">
             <span className="font-bold font-sans">SON GUARANÍES: </span>
             <span className="font-bold uppercase text-[7.5px]">{totalInWords} .-</span>
-            <div className="text-[7px] text-neutral-600 mt-0.5">
-              Total Artículos: {sale.items?.reduce((acc: number, i: any) => acc + Number(i.quantity || 0), 0) || 0} unidades
+            <div className="text-[7px] text-neutral-700 mt-0.5 flex flex-wrap items-center gap-x-2">
+              <span>
+                Total Artículos: {sale.items?.reduce((acc: number, i: any) => acc + Number(i.quantity || 0), 0) || 0} unidades
+              </span>
+              <span className="text-neutral-400">|</span>
+              <span>
+                <strong className="text-black">Liq. IVA (incl.):</strong>{' '}
+                5%: {formatCurrencyPYG(vatBreakdown.vat5)} &bull; 10%: {formatCurrencyPYG(vatBreakdown.vat10)} &bull;{' '}
+                <strong className="text-black">Total IVA: {formatCurrencyPYG(totalVat)}</strong>
+              </span>
             </div>
           </div>
 

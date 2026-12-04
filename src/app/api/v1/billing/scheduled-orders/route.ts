@@ -41,11 +41,11 @@ export async function GET(req: NextRequest) {
       include: {
         items: {
           include: {
-            product: { select: { id: true, name: true, sku: true, unitOfMeasure: true } },
+            product: { select: { id: true, name: true, sku: true, unitOfMeasure: true, vatRate: true, salePrice: true } },
           },
         },
         driver: { select: { id: true, firstName: true, lastName: true, phone: true } },
-        project: { select: { id: true, name: true, address: true } },
+        project: { select: { id: true, name: true, address: true, googleMapsUrl: true } },
         invoice: { select: { id: true, invoiceNumber: true, sifenStatus: true, cdc: true } },
       },
       orderBy: [

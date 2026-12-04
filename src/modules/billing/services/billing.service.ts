@@ -137,7 +137,13 @@ export class BillingService {
               : (input.deliveryStatus || 'DELIVERED'),
             deliveryNotes: input.deliveryNotes?.trim() || null,
             isScheduled,
-            scheduledDeliveryDate: input.scheduledDeliveryDate ? new Date(input.scheduledDeliveryDate) : null,
+            scheduledDeliveryDate: input.scheduledDeliveryDate
+              ? (() => {
+                  const s = String(input.scheduledDeliveryDate).trim();
+                  const m = /^(\d{4}-\d{2}-\d{2})/.exec(s);
+                  return m ? new Date(`${m[1]}T12:00:00.000Z`) : new Date(s);
+                })()
+              : null,
             deliveryTimeSlot: input.deliveryTimeSlot || null,
             downPayment,
             balanceDue,

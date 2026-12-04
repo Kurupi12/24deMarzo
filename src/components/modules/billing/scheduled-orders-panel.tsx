@@ -18,13 +18,22 @@ import {
   Layers,
   MapPin,
   ExternalLink,
+  Pencil,
+  Trash2,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { calculateVatBreakdown } from '@/shared/utils/vat-calculator';
 import { InvoiceDetailModal } from './invoice-detail-modal';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
+import { DateInputPY } from '@/components/common/date-input-py';
+import {
+  ReservationItemsEditor,
+  EditableReservationItem,
+  mapSaleItemsToEditable,
+} from './reservation-items-editor';
 
 export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?: () => void }) {
-  const { alert: customAlert } = useCustomDialog();
+  const { alert: customAlert, confirm: customConfirm } = useCustomDialog();
   const [filter, setFilter] = useState<'today' | 'upcoming' | 'pending' | 'history'>('today');
   const [orders, setOrders] = useState<any[]>([]);
   const [alerts, setAlerts] = useState({ todayCount: 0, totalPendingCount: 0, hasDeliveriesToday: false });
@@ -43,6 +52,18 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
   const [balancePaymentRef, setBalancePaymentRef] = useState('');
   const [issueInvoice, setIssueInvoice] = useState(false);
   const [submittingDispatch, setSubmittingDispatch] = useState(false);
+  const [dispatchItems, setDispatchItems] = useState<EditableReservationItem[]>([]);
+  const [dispatchItemsModified, setDispatchItemsModified] = useState(false);
+  const [showDispatchItemsEditor, setShowDispatchItemsEditor] = useState(false);
+
+  // Estado para editar una reserva pendiente
+  const [orderToEdit, setOrderToEdit] = useState<any | null>(null);
+  const [editDeliveryDate, setEditDeliveryDate] = useState('');
+  const [editTimeSlot, setEditTimeSlot] = useState('');
+  const [editDeliveryNotes, setEditDeliveryNotes] = useState('');
+  const [editItems, setEditItems] = useState<EditableReservationItem[]>([]);
+  const [submittingEdit, setSubmittingEdit] = useState(false);
+  const [deletingOrderId, setDeletingOrderId] = useState<string | null>(null);
 
   // Listas de choferes y flota
   const [employees, setEmployees] = useState<any[]>([]);
@@ -85,13 +106,124 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
   }, []);
 
   useEffect(() => {
-    if (!orderToDispatch) return;
+    if (!orderToDispatch && !orderToEdit) return;
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
     return () => {
       document.body.style.overflow = prevOverflow;
     };
-  }, [orderToDispatch]);
+  }, [orderToDispatch, orderToEdit]);
+
+  const toUtcYyyyMmDd = (val: string | Date | null | undefined) => {
+    if (!val) return '';
+    try {
+      return new Date(val).toISOString().slice(0, 10);
+    } catch {
+      return '';
+    }
+  };
+
+  const openEditModal = (order: any) => {
+    setOrderToEdit(order);
+    setEditDeliveryDate(toUtcYyyyMmDd(order.scheduledDeliveryDate));
+    setEditTimeSlot(order.deliveryTimeSlot || '');
+    setEditDeliveryNotes(order.deliveryNotes || '');
+    setEditItems(mapSaleItemsToEditable(order.items));
+  };
+
+  const validateEditableItems = (items: EditableReservationItem[]) => {
+    if (!items || items.length === 0) {
+      return 'La reserva debe contener al menos 1 producto.';
+    }
+    for (const item of items) {
+      if (!Number.isFinite(item.quantity) || item.quantity <= 0) {
+        return `La cantidad de "${item.name}" debe ser mayor a 0.`;
+      }
+      if (!Number.isFinite(item.unitPrice) || item.unitPrice < 0) {
+        return `El precio de "${item.name}" no puede ser negativo.`;
+      }
+    }
+    return null;
+  };
+
+  const handleConfirmEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!orderToEdit) return;
+
+    const itemError = validateEditableItems(editItems);
+    if (itemError) {
+      customAlert({ title: 'Validación de Reserva', message: itemError, variant: 'warning' });
+      return;
+    }
+
+    setSubmittingEdit(true);
+    try {
+      const res = await fetch(`/api/v1/billing/scheduled-orders/${orderToEdit.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          scheduledDeliveryDate: editDeliveryDate || null,
+          deliveryTimeSlot: editTimeSlot.trim() || null,
+          deliveryNotes: editDeliveryNotes.trim() || null,
+          items: editItems.map((it) => ({
+            productId: it.productId,
+            quantity: it.quantity,
+            unitPrice: it.unitPrice,
+            vatRate: it.vatRate,
+          })),
+        }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        setOrderToEdit(null);
+        fetchOrders();
+        if (onOrderDispatched) onOrderDispatched();
+      } else {
+        customAlert({
+          title: 'Error al Guardar Reserva',
+          message: json.error?.message || 'No se pudo actualizar la reserva.',
+          variant: 'danger',
+        });
+      }
+    } finally {
+      setSubmittingEdit(false);
+    }
+  };
+
+  const handleDeleteReservation = async (order: any) => {
+    const confirmed = await customConfirm({
+      title: `Eliminar Reserva ${order.saleNumber}`,
+      message:
+        `¿Seguro que deseas eliminar la reserva de ${order.customerName}? ` +
+        `Se liberará el stock reservado sin tocar el stock físico del depósito.`,
+      confirmText: 'Sí, eliminar reserva',
+      cancelText: 'Cancelar',
+      variant: 'danger',
+    });
+    if (!confirmed) return;
+
+    setDeletingOrderId(order.id);
+    try {
+      const res = await fetch(`/api/v1/billing/scheduled-orders/${order.id}`, {
+        method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason: 'Eliminado desde Pedidos Programados y Reservas' }),
+      });
+      const json = await res.json();
+      if (json.success) {
+        fetchOrders();
+        if (onOrderDispatched) onOrderDispatched();
+      } else {
+        customAlert({
+          title: 'No se pudo eliminar',
+          message: json.error?.message || 'Error al eliminar la reserva.',
+          variant: 'danger',
+        });
+      }
+    } finally {
+      setDeletingOrderId(null);
+    }
+  };
 
   const openDispatchModal = (order: any) => {
     const isLibretaOrder = order.paymentCondition === 'A_CUENTA' || order.paymentCondition === 'CREDITO';
@@ -101,13 +233,22 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
     setBalancePaymentMethod(isLibretaOrder ? 'A_CUENTA' : 'EFECTIVO');
     setBalancePaymentRef('');
     setIssueInvoice(false);
+    setDispatchItems(mapSaleItemsToEditable(order.items));
+    setDispatchItemsModified(false);
+    setShowDispatchItemsEditor(false);
   };
 
   const handleConfirmDispatch = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!orderToDispatch) return;
 
-    if (balancePaymentMethod === 'TRANSFERENCIA_BANCARIA' && Number(orderToDispatch.balanceDue) > 0 && !balancePaymentRef.trim()) {
+    const itemError = validateEditableItems(dispatchItems);
+    if (itemError) {
+      customAlert({ title: 'Validación de Productos', message: itemError, variant: 'warning' });
+      return;
+    }
+
+    if (balancePaymentMethod === 'TRANSFERENCIA_BANCARIA' && dispatchBalanceDue > 0 && !balancePaymentRef.trim()) {
       customAlert({
         title: 'Comprobante Requerido',
         message: 'Debe ingresar el número de comprobante SIPAP para registrar el cobro del saldo.',
@@ -127,6 +268,16 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
           balancePaymentMethod,
           balancePaymentReference: balancePaymentRef.trim() || null,
           issueInvoice,
+          ...(dispatchItemsModified
+            ? {
+                items: dispatchItems.map((it) => ({
+                  productId: it.productId,
+                  quantity: it.quantity,
+                  unitPrice: it.unitPrice,
+                  vatRate: it.vatRate,
+                })),
+              }
+            : {}),
         }),
       });
 
@@ -163,6 +314,30 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
 
   const totalBalanceDue = filteredOrders.reduce((sum, o) => sum + Number(o.balanceDue || 0), 0);
   const totalGrandTotal = filteredOrders.reduce((sum, o) => sum + Number(o.grandTotal || 0), 0);
+
+  const dispatchGrandTotal = orderToDispatch
+    ? dispatchItemsModified
+      ? calculateVatBreakdown(
+          dispatchItems.map((it) => ({
+            total: Math.round((Number(it.quantity) || 0) * (Number(it.unitPrice) || 0)),
+            vatRate: it.vatRate,
+          }))
+        ).grandTotal
+      : Number(orderToDispatch.grandTotal)
+    : 0;
+  const dispatchDownPayment = orderToDispatch ? Number(orderToDispatch.downPayment || 0) : 0;
+  const dispatchBalanceDue = Math.max(0, dispatchGrandTotal - dispatchDownPayment);
+
+  const editGrandTotal = orderToEdit
+    ? calculateVatBreakdown(
+        editItems.map((it) => ({
+          total: Math.round((Number(it.quantity) || 0) * (Number(it.unitPrice) || 0)),
+          vatRate: it.vatRate,
+        }))
+      ).grandTotal
+    : 0;
+  const editDownPayment = orderToEdit ? Number(orderToEdit.downPayment || 0) : 0;
+  const editBalanceDue = Math.max(0, editGrandTotal - editDownPayment);
 
   return (
     <div className="space-y-4">
@@ -337,6 +512,7 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
                         day: '2-digit',
                         month: '2-digit',
                         year: 'numeric',
+                        timeZone: 'UTC',
                       })
                     : 'Sin fecha';
 
@@ -421,15 +597,25 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
                       <td className="py-2.5 px-3 text-center">
                         <div className="flex items-center justify-center gap-1.5">
                           {!isDelivered ? (
-                            <button
-                              type="button"
-                              onClick={() => openDispatchModal(order)}
-                              className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold text-[11px] shadow-sm flex items-center gap-1 transition-colors"
-                              title="Despachar mercadería y cobrar saldo en obra"
-                            >
-                              <Truck className="w-3 h-3" />
-                              <span>Despachar</span>
-                            </button>
+                            <>
+                              <button
+                                type="button"
+                                onClick={() => openDispatchModal(order)}
+                                className="px-2.5 py-1 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold text-[11px] shadow-sm flex items-center gap-1 transition-colors"
+                                title="Despachar mercadería y cobrar saldo en obra"
+                              >
+                                <Truck className="w-3 h-3" />
+                                <span>Despachar</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(order)}
+                                className="p-1 rounded bg-[#0d121c] border border-card-border hover:border-amber-500 text-amber-400 hover:text-amber-300 transition-colors"
+                                title="Editar fecha, cantidades o productos de esta reserva"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            </>
                           ) : (
                             <span className="text-[10px] text-muted-foreground font-mono bg-muted/20 px-2 py-0.5 rounded">
                               Entregado
@@ -447,6 +633,18 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
                           >
                             <Printer className="w-3.5 h-3.5" />
                           </button>
+
+                          {!isDelivered && (
+                            <button
+                              type="button"
+                              disabled={deletingOrderId === order.id}
+                              onClick={() => handleDeleteReservation(order)}
+                              className="p-1 rounded bg-[#0d121c] border border-card-border hover:border-red-500 text-red-400 hover:text-red-300 transition-colors disabled:opacity-50"
+                              title="Eliminar reserva y liberar stock reservado"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -487,15 +685,60 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
                 </div>
               </div>
 
+              {/* Materiales a Entregar con opción de Editar / Agregar / Quitar antes de confirmar */}
+              <div className="p-2.5 rounded-lg bg-[#0d121c] border border-card-border space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-mono text-muted-foreground">
+                    Materiales a entregar ({dispatchItems.length})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setShowDispatchItemsEditor((prev) => !prev)}
+                    className="px-2 py-1 rounded bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/30 text-amber-300 font-mono text-[10.5px] font-semibold flex items-center gap-1 transition-colors"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>
+                      {showDispatchItemsEditor
+                        ? 'Listo / Ver resumen'
+                        : 'Editar / Agregar / Quitar productos'}
+                    </span>
+                  </button>
+                </div>
+
+                {showDispatchItemsEditor ? (
+                  <ReservationItemsEditor
+                    items={dispatchItems}
+                    onChange={(next) => {
+                      setDispatchItems(next);
+                      setDispatchItemsModified(true);
+                    }}
+                    title="Modificar productos antes de despachar"
+                  />
+                ) : (
+                  <ul className="space-y-0.5 text-[11px] font-mono text-foreground/90 max-h-28 overflow-y-auto">
+                    {dispatchItems.map((it, idx) => (
+                      <li key={`${it.productId}-${idx}`} className="flex justify-between gap-2">
+                        <span className="truncate">
+                          • {it.quantity} {it.unitOfMeasure} — {it.name}
+                        </span>
+                        <span className="text-muted-foreground shrink-0">
+                          {formatCurrencyPYG(Math.round(it.quantity * it.unitPrice))}
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+
               {/* Liquidación de Saldo */}
               <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 font-mono space-y-1">
                 <div className="flex justify-between text-muted-foreground">
                   <span>Total Mercadería:</span>
-                  <span>{formatCurrencyPYG(Number(orderToDispatch.grandTotal))}</span>
+                  <span>{formatCurrencyPYG(dispatchGrandTotal)}</span>
                 </div>
                 <div className="flex justify-between text-emerald-400">
                   <span>Seña ya abonada:</span>
-                  <span>-{formatCurrencyPYG(Number(orderToDispatch.downPayment || 0))}</span>
+                  <span>-{formatCurrencyPYG(dispatchDownPayment)}</span>
                 </div>
                 <div className="flex justify-between font-bold text-foreground text-sm pt-1 border-t border-amber-500/20">
                   <span>
@@ -504,12 +747,12 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
                       : 'Saldo a Cobrar Contra Entrega:'}
                   </span>
                   <span className={balancePaymentMethod === 'A_CUENTA' ? 'text-amber-400' : 'text-red-400'}>
-                    {formatCurrencyPYG(Number(orderToDispatch.balanceDue))}
+                    {formatCurrencyPYG(dispatchBalanceDue)}
                   </span>
                 </div>
               </div>
 
-              {Number(orderToDispatch.balanceDue) > 0 && (
+              {dispatchBalanceDue > 0 && (
                 <div className="space-y-2">
                   <div className="grid grid-cols-2 gap-2">
                     <div className={balancePaymentMethod === 'TRANSFERENCIA_BANCARIA' ? '' : 'col-span-2'}>
@@ -644,6 +887,119 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
                 >
                   <CheckCircle2 className="w-3.5 h-3.5" />
                   <span>{submittingDispatch ? 'Despachando...' : 'Confirmar Despacho y Entrega'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= MODAL DE EDICIÓN DE RESERVA ================= */}
+      {orderToEdit && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto overscroll-contain animate-in fade-in duration-150">
+          <div className="relative w-full max-w-xl bg-card border border-card-border rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] my-auto">
+            <div className="p-4 border-b border-card-border bg-[#0b0e14] flex items-center justify-between shrink-0">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-amber-400" />
+                <h3 className="text-sm font-semibold text-foreground">
+                  Editar Reserva Programada: {orderToEdit.saleNumber}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setOrderToEdit(null)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleConfirmEdit} className="flex flex-col flex-1 min-h-0 text-xs font-sans">
+              <div className="p-4 space-y-3.5 overflow-y-auto overscroll-contain flex-1 min-h-0">
+                <div className="p-2.5 rounded-lg bg-[#0d121c] border border-card-border font-mono text-[11px] flex flex-wrap justify-between gap-2">
+                  <div>
+                    Cliente: <strong className="text-foreground">{orderToEdit.customerName}</strong> ({orderToEdit.customerRuc})
+                  </div>
+                  <span className="text-amber-400 text-[10px]">
+                    Solo ajusta stock reservado (sin descontar físico)
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                      Fecha Programada (DD/MM/AAAA)
+                    </label>
+                    <DateInputPY
+                      value={editDeliveryDate}
+                      onChange={setEditDeliveryDate}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                      Turno / Franja Horaria
+                    </label>
+                    <input
+                      type="text"
+                      value={editTimeSlot}
+                      onChange={(e) => setEditTimeSlot(e.target.value)}
+                      placeholder="Ej: MAÑANA (07:30 - 12:00)"
+                      className="w-full bg-[#0d121c] border border-card-border rounded px-2.5 py-1.5 text-foreground font-mono text-xs"
+                    />
+                  </div>
+                </div>
+
+                <ReservationItemsEditor
+                  items={editItems}
+                  onChange={setEditItems}
+                  title="Productos y cantidades reservadas"
+                />
+
+                <div>
+                  <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                    Notas de entrega (Opcional)
+                  </label>
+                  <input
+                    type="text"
+                    value={editDeliveryNotes}
+                    onChange={(e) => setEditDeliveryNotes(e.target.value)}
+                    placeholder="Indicaciones para el chofer o depósito..."
+                    className="w-full bg-[#0d121c] border border-card-border rounded px-2.5 py-1.5 text-foreground text-xs"
+                  />
+                </div>
+
+                <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/20 font-mono space-y-1">
+                  <div className="flex justify-between text-muted-foreground">
+                    <span>Nuevo Total Pedido:</span>
+                    <span>{formatCurrencyPYG(editGrandTotal)}</span>
+                  </div>
+                  <div className="flex justify-between text-emerald-400">
+                    <span>Seña ya abonada:</span>
+                    <span>-{formatCurrencyPYG(editDownPayment)}</span>
+                  </div>
+                  <div className="flex justify-between font-bold text-foreground text-sm pt-1 border-t border-amber-500/20">
+                    <span>Saldo Actualizado en Obra:</span>
+                    <span className="text-red-400">{formatCurrencyPYG(editBalanceDue)}</span>
+                  </div>
+                </div>
+              </div>
+
+              <div className="px-4 py-3 border-t border-card-border bg-[#0b0e14]/90 flex justify-end gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setOrderToEdit(null)}
+                  className="px-3 py-1.5 rounded border border-card-border text-muted-foreground hover:bg-muted/20"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={submittingEdit}
+                  className="px-4 py-1.5 rounded bg-amber-600 hover:bg-amber-500 text-white font-semibold flex items-center gap-1.5 shadow disabled:opacity-50"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{submittingEdit ? 'Guardando...' : 'Guardar Cambios de Reserva'}</span>
                 </button>
               </div>
             </form>

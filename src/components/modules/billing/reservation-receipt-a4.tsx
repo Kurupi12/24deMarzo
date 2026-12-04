@@ -31,6 +31,7 @@ export function ReservationReceiptA4({ sale }: ReservationReceiptA4Props) {
         day: '2-digit',
         month: '2-digit',
         year: 'numeric',
+        timeZone: 'UTC',
       })
     : 'A coordinar';
 

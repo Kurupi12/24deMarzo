@@ -4,6 +4,8 @@ import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-r
 import { generateSifenCdc } from '@/shared/utils/cdc-generator';
 import { requireOpenCashShift } from '@/modules/billing/utils/cash-movement-sync';
 import { AppError } from '@/shared/errors/app-error';
+import { applyScheduledOrderUpdate } from '@/modules/billing/utils/scheduled-order-items';
+import { calculateVatBreakdown } from '@/shared/utils/vat-calculator';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,6 +23,7 @@ export async function POST(
       balancePaymentMethod = 'EFECTIVO',
       balancePaymentReference,
       issueInvoice = false,
+      items: updatedItems,
     } = body;
 
     const sale = await prisma.sale.findUnique({
@@ -42,11 +45,29 @@ export async function POST(
       );
     }
 
+    if (sale.status === 'CANCELLED') {
+      return NextResponse.json(
+        createErrorResponse('Este pedido fue anulado y no puede despacharse.', 'SALE_CANCELLED'),
+        { status: 400 }
+      );
+    }
+
     const warehouse = await prisma.warehouse.findFirst({ where: { isMain: true } });
 
     const isDeferredToLibreta = balancePaymentMethod === 'A_CUENTA';
-    const balanceToPay = Number(sale.balanceDue || 0);
     const downPaymentPaid = Number(sale.downPayment || 0);
+    const hasUpdatedItems = Array.isArray(updatedItems) && updatedItems.length > 0;
+    const effectiveGrandTotal = hasUpdatedItems
+      ? calculateVatBreakdown(
+          updatedItems.map((it: any) => ({
+            total: Math.round(Number(it.quantity) * Number(it.unitPrice) - Number(it.discount || 0)),
+            vatRate: it.vatRate || 'IVA_10',
+          }))
+        ).grandTotal
+      : Number(sale.grandTotal || 0);
+    const balanceToPay = hasUpdatedItems
+      ? Math.max(0, effectiveGrandTotal - downPaymentPaid)
+      : Number(sale.balanceDue || 0);
 
     // Exigir turno de caja abierto cuando se cobra dinero en efectivo/pago contra entrega
     const openShift =
@@ -61,9 +82,13 @@ export async function POST(
     // Ejecutar transacción atómica de despacho
     const updatedSale = await prisma.$transaction(
       async (tx) => {
+        const effectiveSale = hasUpdatedItems
+          ? await applyScheduledOrderUpdate(tx, sale, { items: updatedItems })
+          : sale;
+
         // 1. Deducir stock reservado y stock físico con movimiento Kardex
         if (warehouse) {
-          const productIds = sale.items.map((item) => item.productId);
+          const productIds = effectiveSale.items.map((item) => item.productId);
           const stockItems = await tx.stockItem.findMany({
             where: {
               warehouseId: warehouse.id,
@@ -72,7 +97,7 @@ export async function POST(
           });
           const stockMap = new Map(stockItems.map((si) => [si.productId, si]));
 
-          for (const item of sale.items) {
+          for (const item of effectiveSale.items) {
             const stockItem = stockMap.get(item.productId);
 
             if (stockItem) {

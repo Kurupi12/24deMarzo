@@ -12,8 +12,11 @@ import { AguinaldoPanel } from './aguinaldo-panel';
 import { Users, UserPlus, ScanFace, DollarSign, Wallet, ReceiptText, Coins, Gift } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
+import { useAuth } from '@/lib/auth/auth-context';
 
 export function HrView() {
+  const { user } = useAuth();
+  const canAccessAguinaldo = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
   const { confirm, alert } = useCustomDialog();
   const [activeTab, setActiveTab] = useState<'employees' | 'settlement' | 'loans' | 'aguinaldo' | 'biometrics'>('employees');
   const [employees, setEmployees] = useState<any[]>([]);
@@ -204,18 +207,20 @@ export function HrView() {
           <span>Préstamos en Cuotas</span>
         </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveTab('aguinaldo')}
-          className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
-            activeTab === 'aguinaldo'
-              ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold'
-              : 'text-muted-foreground hover:text-foreground'
-          }`}
-        >
-          <Gift className="w-3.5 h-3.5" />
-          <span>Aguinaldo Anual</span>
-        </button>
+        {canAccessAguinaldo && (
+          <button
+            type="button"
+            onClick={() => setActiveTab('aguinaldo')}
+            className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors ${
+              activeTab === 'aguinaldo'
+                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 font-semibold'
+                : 'text-muted-foreground hover:text-foreground'
+            }`}
+          >
+            <Gift className="w-3.5 h-3.5" />
+            <span>Aguinaldo Anual</span>
+          </button>
+        )}
 
         <button
           type="button"
@@ -249,10 +254,18 @@ export function HrView() {
           initialIsOverdraft={loanPrefill?.isOverdraft}
           initialFirstDeductionDate={loanPrefill?.firstDeductionDate}
         />
-      ) : activeTab === 'aguinaldo' ? (
+      ) : activeTab === 'aguinaldo' && canAccessAguinaldo ? (
         <AguinaldoPanel />
-      ) : (
+      ) : activeTab === 'biometrics' ? (
         <AttendanceMonitor />
+      ) : (
+        <EmployeesTable
+          employees={employees}
+          loading={loading}
+          onOpenAdvance={setSelectedEmpForAdvance}
+          onOpenEdit={setSelectedEmpForEdit}
+          onDeleteEmployee={handleDeleteEmployee}
+        />
       )}
 
       {/* Modales */}

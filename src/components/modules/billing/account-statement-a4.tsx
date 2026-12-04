@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { extractActiveStatementCycle } from '@/shared/utils/account-statement-cycle';
 
 interface AccountStatementA4Props {
   detail: any;
@@ -23,8 +24,9 @@ export function getOrderProjectLabel(ord: any): string {
 export function AccountStatementA4({ detail }: AccountStatementA4Props) {
   if (!detail?.customer) return null;
 
-  const orders: any[] = detail.orders || [];
-  const payments: any[] = detail.payments || [];
+  const cycle = extractActiveStatementCycle(detail.orders || [], detail.payments || []);
+  const orders: any[] = cycle.orders;
+  const payments: any[] = cycle.payments;
 
   // Agrupar órdenes por Obra / Dirección de entrega manteniendo orden cronológico por fecha
   const groupsMap = new Map<string, { label: string; orders: any[]; subtotal: number }>();
@@ -106,20 +108,20 @@ export function AccountStatementA4({ detail }: AccountStatementA4Props) {
         </div>
       </div>
 
-      {/* Resumen Numérico Global */}
+      {/* Resumen Numérico del Ciclo Activo */}
       <div className="grid grid-cols-3 gap-3 font-mono">
         <div className="p-2.5 border border-black rounded-sm">
           <span className="text-[10px] uppercase text-neutral-600 block">Total Entregado</span>
-          <strong className="text-sm text-black">{formatCurrencyPYG(Number(detail.totalDelivered || 0))}</strong>
+          <strong className="text-sm text-black">{formatCurrencyPYG(cycle.totalDelivered)}</strong>
         </div>
         <div className="p-2.5 border border-black rounded-sm">
           <span className="text-[10px] uppercase text-neutral-600 block">Total Abonado / Pagos</span>
-          <strong className="text-sm text-emerald-800">{formatCurrencyPYG(Number(detail.totalPaid || 0))}</strong>
+          <strong className="text-sm text-emerald-800">{formatCurrencyPYG(cycle.totalPaid)}</strong>
         </div>
         <div className="p-2.5 border-2 border-black bg-neutral-100 rounded-sm text-right">
           <span className="text-[10px] uppercase font-bold text-black block">Saldo Total Pendiente</span>
           <strong className="text-base font-black text-black">
-            {formatCurrencyPYG(Number(detail.currentBalance || 0))}
+            {formatCurrencyPYG(cycle.currentBalance)}
           </strong>
         </div>
       </div>
@@ -260,7 +262,7 @@ export function AccountStatementA4({ detail }: AccountStatementA4Props) {
         <div className="text-right font-mono">
           <span className="text-[10px] uppercase text-neutral-700 block">Saldo Total Pendiente</span>
           <strong className="text-base font-black text-black">
-            {formatCurrencyPYG(Number(detail.currentBalance || 0))}
+            {formatCurrencyPYG(cycle.currentBalance)}
           </strong>
         </div>
       </div>

@@ -5,12 +5,10 @@ import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-r
 
 export const dynamic = 'force-dynamic';
 
+// Solo Dirección (SUPER_ADMIN / ADMIN) puede consultar o liquidar aguinaldos
 const HR_AGUINALDO_ALLOWED_ROLES = new Set([
   'SUPER_ADMIN',
   'ADMIN',
-  'GENERAL_MANAGER',
-  'OPERATIONAL_ADMIN',
-  'HR_MANAGER',
 ]);
 
 function isLeapYear(y: number): boolean {

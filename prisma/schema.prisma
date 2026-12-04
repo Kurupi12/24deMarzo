@@ -223,6 +223,7 @@ enum PaymentMethod {
   TRANSFERENCIA_BANCARIA
   CHEQUE
   BILLETERA_ELECTRONICA
+  MIXTO
 }
 
 enum SaleStatus {
@@ -341,6 +342,7 @@ model Sale {
   paymentCondition PaymentCondition @default(CONTADO)
   paymentMethod    PaymentMethod    @default(EFECTIVO)
   paymentReference String?          // N° de Comprobante / Referencia de Transferencia o Cheque
+  paymentBreakdown Json?            // Desglose de pago mixto [{ method, amount, reference }]
   creditTermDays   Int?             @default(0)
 
   // Totales y Desglose Tributario SIFEN

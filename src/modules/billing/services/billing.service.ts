@@ -5,6 +5,7 @@ import { generateSifenCdc } from '@/shared/utils/cdc-generator';
 import { prisma } from '@/lib/prisma';
 import { NotFoundError, AppError } from '@/shared/errors/app-error';
 import { resolveCustomerRuc, syncCustomerMaster } from '../utils/customer-identity';
+import { PaymentSplitItem, SINGLE_PAYMENT_METHODS } from '@/shared/utils/payment-breakdown';
 
 export class BillingService {
   private repo: BillingRepository;
@@ -35,6 +36,56 @@ export class BillingService {
     );
 
     const isQuotation = !!input.isQuotation;
+    const validSingleMethods = new Set<string>(SINGLE_PAYMENT_METHODS);
+
+    let normalizedBreakdown: PaymentSplitItem[] | null = null;
+    let derivedPaymentReference = input.paymentReference?.trim() || null;
+
+    if (!isQuotation && input.paymentCondition !== 'A_CUENTA' && input.paymentMethod === 'MIXTO') {
+      const rawSplits = Array.isArray(input.paymentBreakdown) ? input.paymentBreakdown : [];
+      const activeSplits = rawSplits
+        .filter((s) => s && validSingleMethods.has(s.method) && Number(s.amount) > 0)
+        .map((s) => ({
+          method: s.method,
+          amount: Math.round(Number(s.amount)),
+          reference: s.reference?.trim() || null,
+        }));
+
+      if (activeSplits.length < 2) {
+        throw new AppError(
+          'Un pago mixto debe incluir al menos 2 medios de pago con montos mayores a cero.',
+          422,
+          'INVALID_PAYMENT_BREAKDOWN'
+        );
+      }
+
+      const splitSum = activeSplits.reduce((sum, s) => sum + s.amount, 0);
+      if (Math.abs(splitSum - taxSummary.grandTotal) > 1) {
+        throw new AppError(
+          `La suma del desglose (${splitSum.toLocaleString('es-PY')} Gs.) no coincide con el total de la venta (${taxSummary.grandTotal.toLocaleString('es-PY')} Gs.).`,
+          422,
+          'INVALID_PAYMENT_BREAKDOWN'
+        );
+      }
+
+      const chequeMissingRef = activeSplits.some((s) => s.method === 'CHEQUE' && !s.reference);
+      if (chequeMissingRef) {
+        throw new AppError(
+          'Cuando un tramo del pago mixto es con cheque, debe cargar el N° de cheque o banco emisor.',
+          422,
+          'INVALID_PAYMENT_BREAKDOWN'
+        );
+      }
+
+      normalizedBreakdown = activeSplits;
+      if (!derivedPaymentReference) {
+        const refSplit =
+          activeSplits.find((s) => s.method === 'TRANSFERENCIA_BANCARIA' && s.reference) ||
+          activeSplits.find((s) => s.reference);
+        derivedPaymentReference = refSplit?.reference || null;
+      }
+    }
+
     const saleNumber = isQuotation
       ? await this.repo.getLatestQuotationNumber()
       : await this.repo.getLatestSaleNumber();
@@ -72,7 +123,8 @@ export class BillingService {
             googleMapsUrl: input.googleMapsUrl?.trim() || null,
             paymentCondition: input.paymentCondition,
             paymentMethod: input.paymentMethod,
-            paymentReference: input.paymentReference?.trim() || null,
+            paymentReference: derivedPaymentReference,
+            paymentBreakdown: normalizedBreakdown ? (normalizedBreakdown as any) : undefined,
             creditTermDays: input.creditTermDays || 0,
             projectId: input.projectId || null,
             driverId: input.driverId || null,

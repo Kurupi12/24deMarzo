@@ -49,6 +49,29 @@ export async function PATCH(
       const nextMaps =
         googleMapsUrl !== undefined ? (String(googleMapsUrl).trim() || null) : existingSale.googleMapsUrl;
 
+      const nextReference =
+        paymentReference !== undefined
+          ? (String(paymentReference).trim() || null)
+          : existingSale.paymentReference;
+
+      let nextBreakdown = existingSale.paymentBreakdown;
+      if (
+        paymentReference !== undefined &&
+        existingSale.paymentMethod === 'MIXTO' &&
+        Array.isArray(existingSale.paymentBreakdown)
+      ) {
+        nextBreakdown = (existingSale.paymentBreakdown as any[]).map((item) => {
+          if (
+            item &&
+            item.method === 'TRANSFERENCIA_BANCARIA' &&
+            (!item.reference || !String(item.reference).trim())
+          ) {
+            return { ...item, reference: nextReference };
+          }
+          return item;
+        });
+      }
+
       const updatedSale = await tx.sale.update({
         where: { id: saleId },
         data: {
@@ -58,10 +81,8 @@ export async function PATCH(
           googleMapsUrl: nextMaps,
           deliveryNotes:
             deliveryNotes !== undefined ? (String(deliveryNotes).trim() || null) : existingSale.deliveryNotes,
-          paymentReference:
-            paymentReference !== undefined
-              ? (String(paymentReference).trim() || null)
-              : existingSale.paymentReference,
+          paymentReference: nextReference,
+          ...(nextBreakdown !== existingSale.paymentBreakdown ? { paymentBreakdown: nextBreakdown as any } : {}),
           projectId: projectId !== undefined ? (projectId || null) : existingSale.projectId,
           ...(status ? { status } : {}),
         },

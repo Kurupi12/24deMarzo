@@ -21,7 +21,8 @@ export async function createCustomerAccountPayment(
   input: CreateCustomerPaymentInput
 ) {
   const lastPayment = await db.customerPayment.findFirst({
-    orderBy: { createdAt: 'desc' },
+    where: { receiptNumber: { startsWith: 'REC-' } },
+    orderBy: { receiptNumber: 'desc' },
     select: { receiptNumber: true },
   });
 

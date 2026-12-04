@@ -41,6 +41,12 @@ import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 import { useAuth } from '@/lib/auth/auth-context';
 import { PriceAuthModal } from './price-auth-modal';
 import { DateInputPY } from '@/components/common/date-input-py';
+import {
+  PaymentSplitEditor,
+  PaymentSplitDraft,
+  createDefaultPaymentSplits,
+  validateAndNormalizeSplits,
+} from './payment-split-editor';
 
 interface PosTerminalProps {
   onSaleCompleted: (sale?: any) => void;
@@ -89,6 +95,7 @@ export function PosTerminal({
   const [paymentCondition, setPaymentCondition] = useState('CONTADO');
   const [paymentMethod, setPaymentMethod] = useState('EFECTIVO');
   const [paymentReference, setPaymentReference] = useState('');
+  const [paymentSplits, setPaymentSplits] = useState<PaymentSplitDraft[]>(createDefaultPaymentSplits);
 
   // Directorio y Autocompletado SIFEN de Clientes
   const [customersList, setCustomersList] = useState<any[]>([]);
@@ -591,6 +598,7 @@ export function PosTerminal({
     setPaymentCondition('CONTADO');
     setPaymentMethod('EFECTIVO');
     setPaymentReference('');
+    setPaymentSplits(createDefaultPaymentSplits());
     setDriverId('');
     setSelectedHelperIds([]);
     setVehiclePlate(vehicles[0]?.plateNumber || '');
@@ -635,6 +643,18 @@ export function PosTerminal({
       return false;
     }
 
+    if (!isQuotation && paymentCondition !== 'A_CUENTA' && paymentMethod === 'MIXTO') {
+      const check = validateAndNormalizeSplits(paymentSplits, breakdown.grandTotal);
+      if (!check.ok) {
+        customAlert({
+          title: check.title,
+          message: check.message,
+          variant: 'warning',
+        });
+        return false;
+      }
+    }
+
     if (
       docType === 'INVOICE' &&
       !rucValidation.isValid &&
@@ -674,6 +694,11 @@ export function PosTerminal({
       : 0;
     const balanceDueNum = !isQuotation && isScheduled ? Math.max(0, grandTotal - downPaymentNum) : 0;
 
+    const splitResult =
+      !isQuotation && paymentCondition !== 'A_CUENTA' && paymentMethod === 'MIXTO'
+        ? validateAndNormalizeSplits(paymentSplits, grandTotal)
+        : null;
+
     setLoading(true);
     try {
       const res = await fetch('/api/v1/billing/sales', {
@@ -687,7 +712,11 @@ export function PosTerminal({
           isQuotation,
           paymentCondition,
           paymentMethod,
-          paymentReference: paymentReference.trim() || null,
+          paymentReference:
+            splitResult && splitResult.ok
+              ? splitResult.derivedReference
+              : paymentReference.trim() || null,
+          paymentBreakdown: splitResult && splitResult.ok ? splitResult.items : undefined,
           projectId: selectedProjectId || null,
           driverId: driverId || null,
           helperIds: selectedHelperIds,
@@ -778,7 +807,20 @@ export function PosTerminal({
       googleMapsUrl: googleMapsUrl.trim() || null,
       paymentCondition,
       paymentMethod,
-      paymentReference: paymentReference.trim() || null,
+      paymentReference:
+        !isQuotation && paymentCondition !== 'A_CUENTA' && paymentMethod === 'MIXTO'
+          ? (() => {
+              const r = validateAndNormalizeSplits(paymentSplits, grandTotal);
+              return r.ok ? r.derivedReference : null;
+            })()
+          : paymentReference.trim() || null,
+      paymentBreakdown:
+        !isQuotation && paymentCondition !== 'A_CUENTA' && paymentMethod === 'MIXTO'
+          ? (() => {
+              const r = validateAndNormalizeSplits(paymentSplits, grandTotal);
+              return r.ok ? r.items : null;
+            })()
+          : null,
       project: selectedProj,
       driver: selectedDrv,
       vehiclePlate: vehiclePlate || null,
@@ -1492,7 +1534,13 @@ export function PosTerminal({
                 ) : (
                   <select
                     value={paymentMethod}
-                    onChange={(e) => setPaymentMethod(e.target.value)}
+                    onChange={(e) => {
+                      const nextMethod = e.target.value;
+                      setPaymentMethod(nextMethod);
+                      if (nextMethod === 'MIXTO') {
+                        setPaymentSplits(createDefaultPaymentSplits());
+                      }
+                    }}
                     className="w-full bg-[#0d121c] border border-card-border rounded-md px-2 py-1.5 text-foreground"
                   >
                     <option value="EFECTIVO">Efectivo</option>
@@ -1500,6 +1548,8 @@ export function PosTerminal({
                     <option value="TARJETA_DEBITO">Tarjeta Débito</option>
                     <option value="TARJETA_CREDITO">Tarjeta Crédito</option>
                     <option value="CHEQUE">Cheque al Día</option>
+                    <option value="BILLETERA_ELECTRONICA">Billetera Electrónica</option>
+                    <option value="MIXTO">Mixto (Efectivo / Transf. / Tarjeta)</option>
                   </select>
                 )}
               </div>
@@ -1541,6 +1591,15 @@ export function PosTerminal({
                   Si lo deja vacío, se imprimirá igual y quedará marcado como <strong className="text-amber-300">Comprobante Pendiente</strong> para completarlo luego o en Caja.
                 </p>
               </div>
+            )}
+
+            {/* Campo Condicional: Pago Mixto / Dividido (Efectivo + Transferencia + Tarjetas, etc.) */}
+            {paymentCondition !== 'A_CUENTA' && paymentMethod === 'MIXTO' && (
+              <PaymentSplitEditor
+                totalAmount={breakdown.grandTotal}
+                splits={paymentSplits}
+                onChange={setPaymentSplits}
+              />
             )}
 
             {/* Campo Condicional: N° de Cheque */}

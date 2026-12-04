@@ -1,4 +1,5 @@
-import { PaymentCondition, PaymentMethod, SifenDocType, VatRate } from '@prisma/client';
+import { PaymentCondition, PaymentMethod, VatRate } from '@prisma/client';
+import type { PaymentSplitItem } from '@/shared/utils/payment-breakdown';
 
 export interface CreateSaleItemInput {
   productId: string;
@@ -20,6 +21,7 @@ export interface CreateSaleInput {
   paymentCondition: PaymentCondition;
   paymentMethod: PaymentMethod;
   paymentReference?: string | null;
+  paymentBreakdown?: PaymentSplitItem[] | null;
   creditTermDays?: number;
   projectId?: string | null;
   driverId?: string | null;

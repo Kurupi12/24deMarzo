@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { X, Save, MapPin, Search, ExternalLink, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
+import { hasMissingTransferReference } from '@/shared/utils/payment-breakdown';
 
 interface EditSaleCustomerModalProps {
   sale: any | null;
@@ -224,9 +225,10 @@ export function EditSaleCustomerModal({
               <label className="font-mono text-muted-foreground">
                 N° Comprobante Transferencia / Cheque
               </label>
-              {sale.paymentMethod === 'TRANSFERENCIA_BANCARIA' &&
-                sale.paymentCondition !== 'A_CUENTA' &&
-                !paymentReference.trim() && (
+              {hasMissingTransferReference({
+                ...sale,
+                paymentReference,
+              }) && (
                   <span className="text-[10px] font-mono bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded border border-amber-500/30 font-semibold">
                     Falta comprobante SIPAP
                   </span>
@@ -237,13 +239,13 @@ export function EditSaleCustomerModal({
               value={paymentReference}
               onChange={(e) => setPaymentReference(e.target.value)}
               placeholder="Ej: 10485920 / Ueno / Continental"
-              className={`w-full bg-[#0d121c] border rounded-md px-3 py-2 font-mono text-foreground focus:outline-none focus:border-primary ${
-                sale.paymentMethod === 'TRANSFERENCIA_BANCARIA' &&
-                sale.paymentCondition !== 'A_CUENTA' &&
-                !paymentReference.trim()
+              className={`w-full bg-[#0d121c] border rounded-md px-3 py-2 font-mono text-foreground focus:outline-none focus:border-primary ${hasMissingTransferReference({
+                ...sale,
+                paymentReference,
+              })
                   ? 'border-amber-500/60'
                   : 'border-card-border'
-              }`}
+                }`}
             />
           </div>
 

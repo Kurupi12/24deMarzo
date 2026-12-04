@@ -1,4 +1,5 @@
 import { prisma } from '@/lib/prisma';
+import { getSaleCashAmount, getSaleTransferAmount } from '@/shared/utils/payment-breakdown';
 import {
   ExecutiveDashboardSummary,
   DailySalesPoint,
@@ -78,7 +79,7 @@ export class DashboardService {
           createdAt: { gte: new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000) },
           status: 'COMPLETED',
         },
-        select: { grandTotal: true, createdAt: true, paymentMethod: true },
+        select: { grandTotal: true, createdAt: true, paymentMethod: true, paymentBreakdown: true },
         orderBy: { createdAt: 'asc' },
       }),
       // Compras de mercadería en Kardex del mes actual
@@ -143,10 +144,13 @@ export class DashboardService {
           dailySalesMap[diffDays].currentTickets += 1;
         }
 
-        // Canal de pago
-        if (sale.paymentMethod === 'EFECTIVO') counterCashAmount += amount;
-        else if (sale.paymentMethod === 'TRANSFERENCIA_BANCARIA') invoicedCreditAmount += amount;
-        else electronicPaymentsAmount += amount;
+        // Canal de pago (soporta ventas simples y pagos mixtos desglosados)
+        const cashPart = getSaleCashAmount(sale);
+        const transferPart = getSaleTransferAmount(sale);
+        const otherPart = Math.max(0, amount - cashPart - transferPart);
+        counterCashAmount += cashPart;
+        invoicedCreditAmount += transferPart;
+        electronicPaymentsAmount += otherPart;
       } else if (diffDays >= 30 && diffDays < 60) {
         totalSalesPrevMonth += amount;
         const normalizedIndex = diffDays - 30;

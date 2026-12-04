@@ -35,6 +35,12 @@ import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 import { downloadElementAsPdf, openWhatsAppShareWindow } from '@/shared/utils/pdf-export';
 import { AccountStatementA4, getOrderProjectLabel } from './account-statement-a4';
 import { PaymentReceiptModal, LibretaPaymentReceiptItem } from './payment-receipt-a4';
+import {
+  PaymentSplitEditor,
+  PaymentSplitDraft,
+  createDefaultPaymentSplits,
+  validateAndNormalizeSplits,
+} from './payment-split-editor';
 
 interface CustomerAccountSummary {
   customerRuc: string;
@@ -100,8 +106,11 @@ export function CustomerAccountsPanel({
   const [paymentMode, setPaymentMode] = useState<'full_no_invoice' | 'partial'>('full_no_invoice');
   const [paymentCustomer, setPaymentCustomer] = useState<{ ruc: string; name: string; currentBalance?: number } | null>(null);
   const [paymentAmount, setPaymentAmount] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<'EFECTIVO' | 'TRANSFERENCIA_BANCARIA' | 'CHEQUE'>('EFECTIVO');
+  const [paymentMethod, setPaymentMethod] = useState<
+    'EFECTIVO' | 'TRANSFERENCIA_BANCARIA' | 'TARJETA_CREDITO' | 'TARJETA_DEBITO' | 'CHEQUE' | 'MIXTO'
+  >('EFECTIVO');
   const [paymentReference, setPaymentReference] = useState('');
+  const [paymentSplits, setPaymentSplits] = useState<PaymentSplitDraft[]>(createDefaultPaymentSplits);
   const [paymentNotes, setPaymentNotes] = useState('');
   const [submittingPayment, setSubmittingPayment] = useState(false);
   const submittingPaymentRef = useRef(false);
@@ -311,6 +320,7 @@ export function CustomerAccountsPanel({
     setPaymentAmount(mode === 'full_no_invoice' && balance > 0 ? String(balance) : '');
     setPaymentMethod('EFECTIVO');
     setPaymentReference('');
+    setPaymentSplits(createDefaultPaymentSplits());
     setPaymentNotes(mode === 'full_no_invoice' ? 'Pago total por monto en libreta (sin factura)' : '');
     setShowPaymentModal(true);
   };
@@ -351,13 +361,28 @@ export function CustomerAccountsPanel({
   const handleSavePayment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submittingPaymentRef.current) return;
-    if (!paymentCustomer || !paymentAmount || Number(paymentAmount) <= 0) {
+    const expectedTotal = Math.round(Number(paymentAmount) || 0);
+    if (!paymentCustomer || expectedTotal <= 0) {
       customAlert({
         title: 'Monto Inválido',
         message: 'Debe ingresar un monto mayor a 0 para el cobro.',
         variant: 'warning',
       });
       return;
+    }
+
+    let splitPayload: any = undefined;
+    if (paymentMethod === 'MIXTO') {
+      const check = validateAndNormalizeSplits(paymentSplits, expectedTotal);
+      if (!check.ok) {
+        customAlert({
+          title: check.title,
+          message: check.message,
+          variant: 'warning',
+        });
+        return;
+      }
+      splitPayload = check.items;
     }
 
     submittingPaymentRef.current = true;
@@ -369,9 +394,10 @@ export function CustomerAccountsPanel({
         body: JSON.stringify({
           customerRuc: paymentCustomer.ruc,
           customerName: paymentCustomer.name,
-          amount: Number(paymentAmount),
+          amount: expectedTotal,
           paymentMethod,
           paymentReference: paymentReference.trim() || null,
+          payments: splitPayload,
           notes: paymentNotes.trim() || null,
         }),
       });
@@ -566,11 +592,10 @@ export function CustomerAccountsPanel({
                 setAccountFilter('pending');
                 setSelectedRuc(null);
               }}
-              className={`px-3 py-1 rounded transition-colors ${
-                accountFilter === 'pending'
+              className={`px-3 py-1 rounded transition-colors ${accountFilter === 'pending'
                   ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 font-bold'
                   : 'text-muted-foreground hover:text-foreground'
-              }`}
+                }`}
             >
               Libretas Pendientes ({pendingAccountsCount})
             </button>
@@ -580,11 +605,10 @@ export function CustomerAccountsPanel({
                 setAccountFilter('settled');
                 setSelectedRuc(null);
               }}
-              className={`px-3 py-1 rounded transition-colors ${
-                accountFilter === 'settled'
+              className={`px-3 py-1 rounded transition-colors ${accountFilter === 'settled'
                   ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 font-bold'
                   : 'text-muted-foreground hover:text-foreground'
-              }`}
+                }`}
             >
               Saldados / Historial ({settledAccountsCount})
             </button>
@@ -594,11 +618,10 @@ export function CustomerAccountsPanel({
                 setAccountFilter('cancelled');
                 setSelectedRuc(null);
               }}
-              className={`px-3 py-1 rounded transition-colors ${
-                accountFilter === 'cancelled'
+              className={`px-3 py-1 rounded transition-colors ${accountFilter === 'cancelled'
                   ? 'bg-red-500/20 text-red-300 border border-red-500/40 font-bold'
                   : 'text-muted-foreground hover:text-foreground'
-              }`}
+                }`}
             >
               Anulados ({cancelledOrders.length})
             </button>
@@ -698,530 +721,388 @@ export function CustomerAccountsPanel({
           )}
         </div>
       ) : (
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Lista de Clientes con Cuenta Corriente (Izquierda) */}
-        <div className={`${selectedRuc ? 'lg:col-span-5' : 'lg:col-span-12'} space-y-2`}>
-          {loading ? (
-            <div className="p-8 text-center text-xs text-muted-foreground font-mono">
-              Cargando cuentas corrientes...
-            </div>
-          ) : filteredAccounts.length === 0 ? (
-            <div className="p-8 text-center bg-card border border-card-border rounded-lg text-xs text-muted-foreground font-mono">
-              {accountFilter === 'pending'
-                ? 'No hay clientes con saldo pendiente en libreta. Toda venta cargada en "A Cuenta / Libreta" aparecerá aquí hasta que se pague por completo.'
-                : 'No hay cuentas saldadas para mostrar todavía.'}
-            </div>
-          ) : (
-            filteredAccounts.map((acc) => {
-              const isSelected = selectedRuc === acc.customerRuc;
-
-              return (
-                <div
-                  key={acc.customerRuc}
-                  className={`p-3.5 rounded-lg border transition-all cursor-pointer ${
-                    isSelected
-                      ? 'bg-[#101726] border-primary shadow-md'
-                      : 'bg-card border-card-border hover:border-card-border/80'
-                  }`}
-                  onClick={() => fetchDetail(acc.customerRuc)}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div>
-                      <h4 className="text-xs font-bold text-foreground">{acc.customerName}</h4>
-                      <p className="text-[10px] font-mono text-muted-foreground">RUC: {acc.customerRuc}</p>
-                    </div>
-
-                    <div className="text-right">
-                      <span className="text-[9px] font-mono text-muted-foreground uppercase block">
-                        {acc.currentBalance < 0 ? 'Saldo a Favor (Revisar)' : 'Saldo Pendiente'}
-                      </span>
-                      <span
-                        className={`text-sm font-mono font-bold ${
-                          acc.currentBalance > 0
-                            ? 'text-amber-400'
-                            : acc.currentBalance === 0
-                            ? 'text-muted-foreground'
-                            : 'text-red-400'
-                        }`}
-                      >
-                        {formatCurrencyPYG(acc.currentBalance)}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-card-border/50 text-[10px] font-mono text-muted-foreground">
-                    <div>
-                      <span className="block text-[8.5px]">Total Pedidos</span>
-                      <span className="text-foreground font-semibold">{formatCurrencyPYG(acc.totalDelivered)}</span>
-                    </div>
-                    <div>
-                      <span className="block text-[8.5px]">Total Abonado</span>
-                      <span className="text-emerald-400 font-semibold">{formatCurrencyPYG(acc.totalPaid)}</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="block text-[8.5px]">Movimientos</span>
-                      <span>{acc.ordersCount} ped. &bull; {acc.paymentsCount} pagos</span>
-                    </div>
-                  </div>
-
-                  {/* Acciones Rápidas */}
-                  <div className="flex flex-wrap items-center justify-end gap-1.5 mt-2.5 pt-2 border-t border-card-border/40">
-                    {acc.currentBalance > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openPaymentModal(acc, 'full_no_invoice');
-                          }}
-                          className="px-2.5 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 text-[10px] font-mono font-bold flex items-center gap-1 transition-colors"
-                          title="Cobrar el saldo total pendiente sin emitir factura y sacar de la lista"
-                        >
-                          <CheckCircle2 className="w-3 h-3" />
-                          <span>Pago Total (Sin Factura)</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openPaymentModal(acc, 'partial');
-                          }}
-                          className="px-2 py-1 rounded bg-[#0d121c] hover:bg-muted/30 text-muted-foreground hover:text-foreground border border-card-border text-[10px] font-mono flex items-center gap-1 transition-colors"
-                          title="Registrar abono o entrega parcial"
-                        >
-                          <Plus className="w-3 h-3" />
-                          <span>Abono</span>
-                        </button>
-                      </>
-                    )}
-
-                    {acc.currentBalance > 0 || !acc.isAlreadyInvoiced ? (
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          openInvoiceMonthModal(acc);
-                        }}
-                        className="px-2.5 py-1 rounded bg-primary/20 hover:bg-primary/35 text-primary border border-primary/40 text-[10px] font-mono font-bold flex items-center gap-1 transition-colors"
-                        title={
-                          acc.currentBalance > 0
-                            ? 'Cobrar el saldo y emitir Factura Electrónica SIFEN en un solo clic'
-                            : 'Emitir Factura Electrónica SIFEN por compras ya abonadas'
-                        }
-                      >
-                        <ShieldCheck className="w-3 h-3" />
-                        <span>{acc.currentBalance > 0 ? 'Cobrar y Facturar' : 'Emitir Factura'}</span>
-                      </button>
-                    ) : (
-                      <span
-                        className="px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 text-[10px] font-mono font-bold inline-flex items-center gap-1"
-                        title={
-                          acc.lastInvoiceNumber
-                            ? `Factura ya emitida: ${acc.lastInvoiceNumber}`
-                            : 'Factura ya emitida para esta cuenta'
-                        }
-                      >
-                        <CheckCircle2 className="w-3 h-3" />
-                        <span>Facturado</span>
-                      </span>
-                    )}
-                  </div>
-                </div>
-              );
-            })
-          )}
-        </div>
-
-        {/* Detalle del Estado de Cuenta / Extracto (Derecha) */}
-        {selectedRuc && (
-          <div
-            id="printable-account-statement"
-            className="lg:col-span-7 bg-card border border-card-border rounded-lg p-4 space-y-4"
-          >
-            {loadingDetail ? (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Lista de Clientes con Cuenta Corriente (Izquierda) */}
+          <div className={`${selectedRuc ? 'lg:col-span-5' : 'lg:col-span-12'} space-y-2`}>
+            {loading ? (
               <div className="p-8 text-center text-xs text-muted-foreground font-mono">
-                Cargando extracto del cliente...
+                Cargando cuentas corrientes...
               </div>
-            ) : selectedDetail ? (
-              <>
-                {/* Cabecera del Cliente */}
-                <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-card-border">
-                  <div>
-                    <h3 className="text-sm font-bold text-foreground">
-                      {selectedDetail.customer?.name}
-                    </h3>
-                    <p className="text-[11px] font-mono text-muted-foreground">
-                      {(() => {
-                        const distinctProjects = Array.from(
-                          new Set((selectedDetail.orders || []).map((o: any) => getOrderProjectLabel(o)))
-                        );
-                        const obraSummary =
-                          distinctProjects.length > 1
-                            ? `${distinctProjects.length} obras / destinos registrados`
-                            : distinctProjects.length === 1
-                            ? String(distinctProjects[0])
-                            : selectedDetail.customer?.address || 'Planta / Mostrador';
-                        return `RUC: ${selectedDetail.customer?.ruc} • ${obraSummary}`;
-                      })()}
-                    </p>
-                  </div>
+            ) : filteredAccounts.length === 0 ? (
+              <div className="p-8 text-center bg-card border border-card-border rounded-lg text-xs text-muted-foreground font-mono">
+                {accountFilter === 'pending'
+                  ? 'No hay clientes con saldo pendiente en libreta. Toda venta cargada en "A Cuenta / Libreta" aparecerá aquí hasta que se pague por completo.'
+                  : 'No hay cuentas saldadas para mostrar todavía.'}
+              </div>
+            ) : (
+              filteredAccounts.map((acc) => {
+                const isSelected = selectedRuc === acc.customerRuc;
 
-                  <div className="flex flex-wrap items-center gap-2 no-print">
-                    <button
-                      type="button"
-                      disabled={exportingAccountPdf}
-                      onClick={() => handleDownloadStatementPdf(false)}
-                      className="px-2.5 py-1.5 rounded-md bg-[#0d121c] border border-sky-500/40 text-sky-300 hover:bg-[#172133] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-                      title="Descargar extracto de cuenta en PDF"
-                    >
-                      {exportingAccountPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
-                      <span>PDF</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={exportingAccountPdf}
-                      onClick={() => handleDownloadStatementPdf(true)}
-                      className="px-2.5 py-1.5 rounded-md bg-emerald-700/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-700/35 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
-                      title="Descargar PDF y abrir WhatsApp para enviar extracto"
-                    >
-                      <MessageCircle className="w-3.5 h-3.5" />
-                      <span>WhatsApp</span>
-                    </button>
-
-                    {selectedDetail.currentBalance > 0 && (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openPaymentModal(
-                              {
-                                customerRuc: selectedDetail.customer.ruc,
-                                customerName: selectedDetail.customer.name,
-                                currentBalance: selectedDetail.currentBalance,
-                              },
-                              'full_no_invoice'
-                            )
-                          }
-                          className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md"
-                        >
-                          <CheckCircle2 className="w-3.5 h-3.5" />
-                          <span>Pago Total (Sin Factura)</span>
-                        </button>
-
-                        <button
-                          type="button"
-                          onClick={() =>
-                            openPaymentModal(
-                              {
-                                customerRuc: selectedDetail.customer.ruc,
-                                customerName: selectedDetail.customer.name,
-                                currentBalance: selectedDetail.currentBalance,
-                              },
-                              'partial'
-                            )
-                          }
-                          className="px-2.5 py-1.5 rounded-md bg-[#0d121c] border border-card-border hover:border-emerald-500 text-foreground text-xs font-semibold flex items-center gap-1"
-                        >
-                          <Plus className="w-3.5 h-3.5" />
-                          <span>Abono</span>
-                        </button>
-                      </>
-                    )}
-
-                    {selectedDetail.currentBalance > 0 || !selectedDetail.isAlreadyInvoiced ? (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          openInvoiceMonthModal({
-                            customerRuc: selectedDetail.customer.ruc,
-                            customerName: selectedDetail.customer.name,
-                            currentBalance: selectedDetail.currentBalance,
-                            totalDelivered: selectedDetail.totalDelivered,
-                            customerAddress: selectedDetail.customer.address,
-                          })
-                        }
-                        className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold flex items-center gap-1.5 shadow-md"
-                      >
-                        <ShieldCheck className="w-3.5 h-3.5" />
-                        <span>{selectedDetail.currentBalance > 0 ? 'Cobrar y Facturar' : 'Emitir Factura'}</span>
-                      </button>
-                    ) : (
-                      <span
-                        className="px-3 py-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-semibold inline-flex items-center gap-1.5"
-                        title={
-                          selectedDetail.lastInvoiceNumber
-                            ? `Factura emitida: ${selectedDetail.lastInvoiceNumber}`
-                            : 'Cuenta ya facturada'
-                        }
-                      >
-                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>
-                          Facturado{selectedDetail.lastInvoiceNumber ? ` (${selectedDetail.lastInvoiceNumber})` : ''}
-                        </span>
-                      </span>
-                    )}
-
-                    <button
-                      type="button"
-                      onClick={() => setSelectedRuc(null)}
-                      className="p-1.5 rounded text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-
-                {/* Resumen del Saldo */}
-                <div className="grid grid-cols-3 gap-2 p-3 rounded-lg bg-[#0d121c] border border-card-border font-mono text-xs">
-                  <div>
-                    <span className="text-[10px] text-muted-foreground block">Total Entregado</span>
-                    <span className="font-bold text-foreground">{formatCurrencyPYG(selectedDetail.totalDelivered)}</span>
-                  </div>
-                  <div>
-                    <span className="text-[10px] text-muted-foreground block">Total Abonado</span>
-                    <span className="font-bold text-emerald-400">{formatCurrencyPYG(selectedDetail.totalPaid)}</span>
-                  </div>
-                  <div className="text-right">
-                    <span className="text-[10px] text-muted-foreground block">Saldo Actual</span>
-                    <span className="font-black text-amber-400 text-sm">{formatCurrencyPYG(selectedDetail.currentBalance)}</span>
-                  </div>
-                </div>
-
-                {/* Deuda Activa Pendiente vs Historial ya Saldado */}
-                {(() => {
-                  const pendingOrders: any[] = selectedDetail.pendingOrders ?? selectedDetail.orders ?? [];
-                  const settledOrders: any[] = selectedDetail.settledOrders ?? [];
-                  const paymentsList: any[] = selectedDetail.payments ?? [];
-
-                  return (
-                    <div className="space-y-4">
-                      {/* Bloque 1: Solo Pedidos Activos Pendientes de Cobro */}
-                      <div className="space-y-2">
-                        <div className="flex items-center justify-between gap-2">
-                          <h4 className="text-xs font-mono uppercase font-semibold text-amber-300 flex items-center gap-1.5">
-                            <Clock className="w-3.5 h-3.5 text-amber-400" />
-                            <span>Pendiente de Cobro Actual ({pendingOrders.length})</span>
-                          </h4>
-                          {settledOrders.length > 0 && (
-                            <span className="text-[10px] font-mono text-emerald-400">
-                              {settledOrders.length} orden(es) ya saldada(s) archivada(s) en historial
-                            </span>
-                          )}
-                        </div>
-
-                        {pendingOrders.length === 0 ? (
-                          <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
-                            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
-                            <span>Sin pedidos pendientes de pago. Toda la cuenta se encuentra saldada en el historial inferior.</span>
-                          </div>
-                        ) : (
-                          <div className="border border-card-border rounded-lg overflow-hidden text-xs">
-                            <table className="w-full text-left">
-                              <thead className="bg-[#0d121c] text-[10px] font-mono uppercase text-muted-foreground border-b border-card-border">
-                                <tr>
-                                  <th className="py-2 px-3">Fecha</th>
-                                  <th className="py-2 px-3">Pedido / Obra</th>
-                                  <th className="py-2 px-3 text-right">Pendiente</th>
-                                  <th className="py-2 px-3 text-center">Acción</th>
-                                </tr>
-                              </thead>
-                              <tbody className="divide-y divide-card-border font-mono text-[11px]">
-                                {pendingOrders.map((ord: any) => {
-                                  const covered = Number(ord.coveredAmount || 0);
-                                  const remaining =
-                                    ord.remainingAmount !== undefined
-                                      ? Number(ord.remainingAmount)
-                                      : Number(ord.grandTotal);
-                                  return (
-                                    <tr key={ord.id} className="hover:bg-muted/10">
-                                      <td className="py-2 px-3 text-muted-foreground">
-                                        {new Date(ord.createdAt).toLocaleDateString('es-PY')}
-                                      </td>
-                                      <td className="py-2 px-3">
-                                        <span className="font-bold text-foreground flex items-center gap-1">
-                                          <ArrowUpRight className="w-3 h-3 text-amber-400" />
-                                          {ord.saleNumber}
-                                        </span>
-                                        <span className="text-[10px] text-sky-300/90 block font-sans">
-                                          Obra: {getOrderProjectLabel(ord)}
-                                        </span>
-                                        <span className="text-[10px] text-muted-foreground block font-sans">
-                                          {ord.items?.length || 0} ítems &bull;{' '}
-                                          {ord.invoice ? 'Facturado SIFEN' : 'Orden sin facturar'}
-                                        </span>
-                                        {covered > 0 && (
-                                          <span className="text-[10px] text-emerald-400 block font-mono mt-0.5">
-                                            Abono aplicado: {formatCurrencyPYG(covered)} de{' '}
-                                            {formatCurrencyPYG(Number(ord.grandTotal))}
-                                          </span>
-                                        )}
-                                      </td>
-                                      <td className="py-2 px-3 text-right font-bold text-amber-400">
-                                        {formatCurrencyPYG(remaining)}
-                                      </td>
-                                      <td className="py-2 px-3 text-center">
-                                        <div className="flex items-center justify-center gap-2">
-                                          <button
-                                            type="button"
-                                            onClick={() => onViewInvoice(ord)}
-                                            className="text-[10px] text-primary hover:underline"
-                                          >
-                                            Ver Orden
-                                          </button>
-                                          {!ord.invoice && (
-                                            <button
-                                              type="button"
-                                              onClick={() => {
-                                                setOrderToCancel(ord);
-                                                setCancelReason('');
-                                              }}
-                                              className="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/30 text-red-400 border border-red-500/30 text-[10px] font-semibold flex items-center gap-1 transition-colors"
-                                              title="Anular pedido de libreta y devolver productos al stock"
-                                            >
-                                              <Trash2 className="w-3 h-3" />
-                                              <span>Anular</span>
-                                            </button>
-                                          )}
-                                        </div>
-                                      </td>
-                                    </tr>
-                                  );
-                                })}
-                              </tbody>
-                            </table>
-                          </div>
-                        )}
+                return (
+                  <div
+                    key={acc.customerRuc}
+                    className={`p-3.5 rounded-lg border transition-all cursor-pointer ${isSelected
+                        ? 'bg-[#101726] border-primary shadow-md'
+                        : 'bg-card border-card-border hover:border-card-border/80'
+                      }`}
+                    onClick={() => fetchDetail(acc.customerRuc)}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <h4 className="text-xs font-bold text-foreground">{acc.customerName}</h4>
+                        <p className="text-[10px] font-mono text-muted-foreground">RUC: {acc.customerRuc}</p>
                       </div>
 
-                      {/* Bloque 2: Historial ya Saldado & Recibos de Pago (desplegable) */}
-                      {(settledOrders.length > 0 || paymentsList.length > 0) && (
-                        <div className="border border-card-border rounded-lg overflow-hidden bg-[#0b0e14]/60">
+                      <div className="text-right">
+                        <span className="text-[9px] font-mono text-muted-foreground uppercase block">
+                          {acc.currentBalance < 0 ? 'Saldo a Favor (Revisar)' : 'Saldo Pendiente'}
+                        </span>
+                        <span
+                          className={`text-sm font-mono font-bold ${acc.currentBalance > 0
+                              ? 'text-amber-400'
+                              : acc.currentBalance === 0
+                                ? 'text-muted-foreground'
+                                : 'text-red-400'
+                            }`}
+                        >
+                          {formatCurrencyPYG(acc.currentBalance)}
+                        </span>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 mt-2 pt-2 border-t border-card-border/50 text-[10px] font-mono text-muted-foreground">
+                      <div>
+                        <span className="block text-[8.5px]">Total Pedidos</span>
+                        <span className="text-foreground font-semibold">{formatCurrencyPYG(acc.totalDelivered)}</span>
+                      </div>
+                      <div>
+                        <span className="block text-[8.5px]">Total Abonado</span>
+                        <span className="text-emerald-400 font-semibold">{formatCurrencyPYG(acc.totalPaid)}</span>
+                      </div>
+                      <div className="text-right">
+                        <span className="block text-[8.5px]">Movimientos</span>
+                        <span>{acc.ordersCount} ped. &bull; {acc.paymentsCount} pagos</span>
+                      </div>
+                    </div>
+
+                    {/* Acciones Rápidas */}
+                    <div className="flex flex-wrap items-center justify-end gap-1.5 mt-2.5 pt-2 border-t border-card-border/40">
+                      {acc.currentBalance > 0 && (
+                        <>
                           <button
                             type="button"
-                            onClick={() => setShowSettledHistory((v) => !v)}
-                            className="w-full px-3.5 py-2.5 bg-[#0d121c] hover:bg-[#121a28] flex items-center justify-between gap-2 text-xs font-mono transition-colors"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openPaymentModal(acc, 'full_no_invoice');
+                            }}
+                            className="px-2.5 py-1 rounded bg-emerald-600/25 hover:bg-emerald-600/40 text-emerald-300 border border-emerald-500/40 text-[10px] font-mono font-bold flex items-center gap-1 transition-colors"
+                            title="Cobrar el saldo total pendiente sin emitir factura y sacar de la lista"
                           >
-                            <span className="flex items-center gap-2 text-muted-foreground font-semibold">
-                              <History className="w-3.5 h-3.5 text-emerald-400" />
-                              <span>Historial ya Saldado & Pagos</span>
-                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
-                                {settledOrders.length} orden(es) saldada(s) &bull; {paymentsList.length} pago(s)
-                              </span>
-                            </span>
-                            {showSettledHistory ? (
-                              <ChevronUp className="w-4 h-4 text-muted-foreground" />
-                            ) : (
-                              <ChevronDown className="w-4 h-4 text-muted-foreground" />
-                            )}
+                            <CheckCircle2 className="w-3 h-3" />
+                            <span>Pago Total (Sin Factura)</span>
                           </button>
 
-                          {showSettledHistory && (
-                            <div className="border-t border-card-border overflow-x-auto text-xs">
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              openPaymentModal(acc, 'partial');
+                            }}
+                            className="px-2 py-1 rounded bg-[#0d121c] hover:bg-muted/30 text-muted-foreground hover:text-foreground border border-card-border text-[10px] font-mono flex items-center gap-1 transition-colors"
+                            title="Registrar abono o entrega parcial"
+                          >
+                            <Plus className="w-3 h-3" />
+                            <span>Abono</span>
+                          </button>
+                        </>
+                      )}
+
+                      {acc.currentBalance > 0 || !acc.isAlreadyInvoiced ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            openInvoiceMonthModal(acc);
+                          }}
+                          className="px-2.5 py-1 rounded bg-primary/20 hover:bg-primary/35 text-primary border border-primary/40 text-[10px] font-mono font-bold flex items-center gap-1 transition-colors"
+                          title={
+                            acc.currentBalance > 0
+                              ? 'Cobrar el saldo y emitir Factura Electrónica SIFEN en un solo clic'
+                              : 'Emitir Factura Electrónica SIFEN por compras ya abonadas'
+                          }
+                        >
+                          <ShieldCheck className="w-3 h-3" />
+                          <span>{acc.currentBalance > 0 ? 'Cobrar y Facturar' : 'Emitir Factura'}</span>
+                        </button>
+                      ) : (
+                        <span
+                          className="px-2.5 py-1 rounded bg-emerald-500/10 text-emerald-400 border border-emerald-500/25 text-[10px] font-mono font-bold inline-flex items-center gap-1"
+                          title={
+                            acc.lastInvoiceNumber
+                              ? `Factura ya emitida: ${acc.lastInvoiceNumber}`
+                              : 'Factura ya emitida para esta cuenta'
+                          }
+                        >
+                          <CheckCircle2 className="w-3 h-3" />
+                          <span>Facturado</span>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          {/* Detalle del Estado de Cuenta / Extracto (Derecha) */}
+          {selectedRuc && (
+            <div
+              id="printable-account-statement"
+              className="lg:col-span-7 bg-card border border-card-border rounded-lg p-4 space-y-4"
+            >
+              {loadingDetail ? (
+                <div className="p-8 text-center text-xs text-muted-foreground font-mono">
+                  Cargando extracto del cliente...
+                </div>
+              ) : selectedDetail ? (
+                <>
+                  {/* Cabecera del Cliente */}
+                  <div className="flex flex-wrap items-start justify-between gap-2 pb-3 border-b border-card-border">
+                    <div>
+                      <h3 className="text-sm font-bold text-foreground">
+                        {selectedDetail.customer?.name}
+                      </h3>
+                      <p className="text-[11px] font-mono text-muted-foreground">
+                        {(() => {
+                          const distinctProjects = Array.from(
+                            new Set((selectedDetail.orders || []).map((o: any) => getOrderProjectLabel(o)))
+                          );
+                          const obraSummary =
+                            distinctProjects.length > 1
+                              ? `${distinctProjects.length} obras / destinos registrados`
+                              : distinctProjects.length === 1
+                                ? String(distinctProjects[0])
+                                : selectedDetail.customer?.address || 'Planta / Mostrador';
+                          return `RUC: ${selectedDetail.customer?.ruc} • ${obraSummary}`;
+                        })()}
+                      </p>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 no-print">
+                      <button
+                        type="button"
+                        disabled={exportingAccountPdf}
+                        onClick={() => handleDownloadStatementPdf(false)}
+                        className="px-2.5 py-1.5 rounded-md bg-[#0d121c] border border-sky-500/40 text-sky-300 hover:bg-[#172133] text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                        title="Descargar extracto de cuenta en PDF"
+                      >
+                        {exportingAccountPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <FileDown className="w-3.5 h-3.5" />}
+                        <span>PDF</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={exportingAccountPdf}
+                        onClick={() => handleDownloadStatementPdf(true)}
+                        className="px-2.5 py-1.5 rounded-md bg-emerald-700/20 border border-emerald-500/40 text-emerald-300 hover:bg-emerald-700/35 text-xs font-semibold flex items-center gap-1.5 disabled:opacity-50"
+                        title="Descargar PDF y abrir WhatsApp para enviar extracto"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>WhatsApp</span>
+                      </button>
+
+                      {selectedDetail.currentBalance > 0 && (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPaymentModal(
+                                {
+                                  customerRuc: selectedDetail.customer.ruc,
+                                  customerName: selectedDetail.customer.name,
+                                  currentBalance: selectedDetail.currentBalance,
+                                },
+                                'full_no_invoice'
+                              )
+                            }
+                            className="px-3 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 shadow-md"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Pago Total (Sin Factura)</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              openPaymentModal(
+                                {
+                                  customerRuc: selectedDetail.customer.ruc,
+                                  customerName: selectedDetail.customer.name,
+                                  currentBalance: selectedDetail.currentBalance,
+                                },
+                                'partial'
+                              )
+                            }
+                            className="px-2.5 py-1.5 rounded-md bg-[#0d121c] border border-card-border hover:border-emerald-500 text-foreground text-xs font-semibold flex items-center gap-1"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Abono</span>
+                          </button>
+                        </>
+                      )}
+
+                      {selectedDetail.currentBalance > 0 || !selectedDetail.isAlreadyInvoiced ? (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            openInvoiceMonthModal({
+                              customerRuc: selectedDetail.customer.ruc,
+                              customerName: selectedDetail.customer.name,
+                              currentBalance: selectedDetail.currentBalance,
+                              totalDelivered: selectedDetail.totalDelivered,
+                              customerAddress: selectedDetail.customer.address,
+                            })
+                          }
+                          className="px-3 py-1.5 rounded-md bg-primary hover:bg-primary-hover text-white text-xs font-semibold flex items-center gap-1.5 shadow-md"
+                        >
+                          <ShieldCheck className="w-3.5 h-3.5" />
+                          <span>{selectedDetail.currentBalance > 0 ? 'Cobrar y Facturar' : 'Emitir Factura'}</span>
+                        </button>
+                      ) : (
+                        <span
+                          className="px-3 py-1.5 rounded-md bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 text-xs font-mono font-semibold inline-flex items-center gap-1.5"
+                          title={
+                            selectedDetail.lastInvoiceNumber
+                              ? `Factura emitida: ${selectedDetail.lastInvoiceNumber}`
+                              : 'Cuenta ya facturada'
+                          }
+                        >
+                          <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                          <span>
+                            Facturado{selectedDetail.lastInvoiceNumber ? ` (${selectedDetail.lastInvoiceNumber})` : ''}
+                          </span>
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={() => setSelectedRuc(null)}
+                        className="p-1.5 rounded text-muted-foreground hover:text-foreground"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Resumen del Saldo */}
+                  <div className="grid grid-cols-3 gap-2 p-3 rounded-lg bg-[#0d121c] border border-card-border font-mono text-xs">
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block">Total Entregado</span>
+                      <span className="font-bold text-foreground">{formatCurrencyPYG(selectedDetail.totalDelivered)}</span>
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-muted-foreground block">Total Abonado</span>
+                      <span className="font-bold text-emerald-400">{formatCurrencyPYG(selectedDetail.totalPaid)}</span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-[10px] text-muted-foreground block">Saldo Actual</span>
+                      <span className="font-black text-amber-400 text-sm">{formatCurrencyPYG(selectedDetail.currentBalance)}</span>
+                    </div>
+                  </div>
+
+                  {/* Deuda Activa Pendiente vs Historial ya Saldado */}
+                  {(() => {
+                    const pendingOrders: any[] = selectedDetail.pendingOrders ?? selectedDetail.orders ?? [];
+                    const settledOrders: any[] = selectedDetail.settledOrders ?? [];
+                    const paymentsList: any[] = selectedDetail.payments ?? [];
+
+                    return (
+                      <div className="space-y-4">
+                        {/* Bloque 1: Solo Pedidos Activos Pendientes de Cobro */}
+                        <div className="space-y-2">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-xs font-mono uppercase font-semibold text-amber-300 flex items-center gap-1.5">
+                              <Clock className="w-3.5 h-3.5 text-amber-400" />
+                              <span>Pendiente de Cobro Actual ({pendingOrders.length})</span>
+                            </h4>
+                            {settledOrders.length > 0 && (
+                              <span className="text-[10px] font-mono text-emerald-400">
+                                {settledOrders.length} orden(es) ya saldada(s) archivada(s) en historial
+                              </span>
+                            )}
+                          </div>
+
+                          {pendingOrders.length === 0 ? (
+                            <div className="p-4 rounded-lg bg-emerald-500/10 border border-emerald-500/30 text-xs text-emerald-300 flex items-center gap-2">
+                              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+                              <span>Sin pedidos pendientes de pago. Toda la cuenta se encuentra saldada en el historial inferior.</span>
+                            </div>
+                          ) : (
+                            <div className="border border-card-border rounded-lg overflow-hidden text-xs">
                               <table className="w-full text-left">
-                                <thead className="bg-[#090d16] text-[10px] font-mono uppercase text-muted-foreground border-b border-card-border">
+                                <thead className="bg-[#0d121c] text-[10px] font-mono uppercase text-muted-foreground border-b border-card-border">
                                   <tr>
                                     <th className="py-2 px-3">Fecha</th>
-                                    <th className="py-2 px-3">Concepto / Comprobante</th>
-                                    <th className="py-2 px-3 text-right">Debe (Saldado)</th>
-                                    <th className="py-2 px-3 text-right">Haber (Pagos)</th>
+                                    <th className="py-2 px-3">Pedido / Obra</th>
+                                    <th className="py-2 px-3 text-right">Pendiente</th>
                                     <th className="py-2 px-3 text-center">Acción</th>
                                   </tr>
                                 </thead>
                                 <tbody className="divide-y divide-card-border font-mono text-[11px]">
-                                  {settledOrders.map((ord: any) => (
-                                    <tr key={`settled-${ord.id}`} className="hover:bg-muted/10 opacity-85">
-                                      <td className="py-2 px-3 text-muted-foreground">
-                                        {new Date(ord.createdAt).toLocaleDateString('es-PY')}
-                                      </td>
-                                      <td className="py-2 px-3">
-                                        <div className="flex items-center gap-1.5 flex-wrap">
-                                          <span className="font-bold text-foreground flex items-center gap-1">
-                                            <ArrowUpRight className="w-3 h-3 text-emerald-400" />
-                                            {ord.saleNumber}
-                                          </span>
-                                          <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                                            SALDADO
-                                          </span>
-                                        </div>
-                                        <span className="text-[10px] text-sky-300/80 block font-sans">
-                                          Obra: {getOrderProjectLabel(ord)}
-                                        </span>
-                                        <span className="text-[10px] text-muted-foreground block font-sans">
-                                          {ord.items?.length || 0} ítems &bull;{' '}
-                                          {ord.invoice ? 'Facturado SIFEN' : 'Orden sin facturar'}
-                                        </span>
-                                      </td>
-                                      <td className="py-2 px-3 text-right font-semibold text-muted-foreground">
-                                        {formatCurrencyPYG(Number(ord.grandTotal))}
-                                      </td>
-                                      <td className="py-2 px-3 text-right text-muted-foreground">-</td>
-                                      <td className="py-2 px-3 text-center">
-                                        <button
-                                          type="button"
-                                          onClick={() => onViewInvoice(ord)}
-                                          className="text-[10px] text-primary hover:underline"
-                                        >
-                                          Ver Orden
-                                        </button>
-                                      </td>
-                                    </tr>
-                                  ))}
-
-                                  {paymentsList.map((pay: any) => {
-                                    const isFullPaymentNote =
-                                      String(pay.notes || '').toLowerCase().includes('pago total') ||
-                                      String(pay.notes || '').toLowerCase().includes('saldado');
+                                  {pendingOrders.map((ord: any) => {
+                                    const covered = Number(ord.coveredAmount || 0);
+                                    const remaining =
+                                      ord.remainingAmount !== undefined
+                                        ? Number(ord.remainingAmount)
+                                        : Number(ord.grandTotal);
                                     return (
-                                      <tr key={pay.id} className="bg-emerald-500/5 hover:bg-emerald-500/10">
+                                      <tr key={ord.id} className="hover:bg-muted/10">
                                         <td className="py-2 px-3 text-muted-foreground">
-                                          {new Date(pay.createdAt).toLocaleDateString('es-PY')}
+                                          {new Date(ord.createdAt).toLocaleDateString('es-PY')}
                                         </td>
                                         <td className="py-2 px-3">
-                                          <span className="font-bold text-emerald-400 flex items-center gap-1">
-                                            <ArrowDownLeft className="w-3 h-3 text-emerald-400" />
-                                            {isFullPaymentNote ? 'Pago Total / Saldado' : 'Abono a Cuenta'} &bull;{' '}
-                                            {pay.receiptNumber}
+                                          <span className="font-bold text-foreground flex items-center gap-1">
+                                            <ArrowUpRight className="w-3 h-3 text-amber-400" />
+                                            {ord.saleNumber}
+                                          </span>
+                                          <span className="text-[10px] text-sky-300/90 block font-sans">
+                                            Obra: {getOrderProjectLabel(ord)}
                                           </span>
                                           <span className="text-[10px] text-muted-foreground block font-sans">
-                                            {pay.paymentMethod.replace(/_/g, ' ')}
-                                            {pay.paymentReference ? ` (Ref: ${pay.paymentReference})` : ''}
-                                            {pay.notes ? ` - "${pay.notes}"` : ''}
+                                            {ord.items?.length || 0} ítems &bull;{' '}
+                                            {ord.invoice ? 'Facturado SIFEN' : 'Orden sin facturar'}
                                           </span>
+                                          {covered > 0 && (
+                                            <span className="text-[10px] text-emerald-400 block font-mono mt-0.5">
+                                              Abono aplicado: {formatCurrencyPYG(covered)} de{' '}
+                                              {formatCurrencyPYG(Number(ord.grandTotal))}
+                                            </span>
+                                          )}
                                         </td>
-                                        <td className="py-2 px-3 text-right text-muted-foreground">-</td>
-                                        <td className="py-2 px-3 text-right font-bold text-emerald-400">
-                                          {formatCurrencyPYG(Number(pay.amount))}
+                                        <td className="py-2 px-3 text-right font-bold text-amber-400">
+                                          {formatCurrencyPYG(remaining)}
                                         </td>
                                         <td className="py-2 px-3 text-center">
-                                          <div className="inline-flex items-center gap-1.5">
+                                          <div className="flex items-center justify-center gap-2">
                                             <button
                                               type="button"
-                                              onClick={() =>
-                                                setReceiptModalState({
-                                                  payment: pay,
-                                                  customerAddress: selectedDetail.customer?.address || null,
-                                                  customerPhone: selectedDetail.customer?.phone || null,
-                                                  remainingBalanceAfter: selectedDetail.currentBalance,
-                                                })
-                                              }
-                                              className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 text-[10px] font-semibold transition-colors"
-                                              title="Ver, descargar en PDF o imprimir recibo de dinero"
+                                              onClick={() => onViewInvoice(ord)}
+                                              className="text-[10px] text-primary hover:underline"
                                             >
-                                              <Printer className="w-3 h-3" />
-                                              <span>Recibo / PDF</span>
+                                              Ver Orden
                                             </button>
-                                            {isAdmin && (
+                                            {!ord.invoice && (
                                               <button
                                                 type="button"
-                                                disabled={deletingPaymentId === pay.id}
-                                                onClick={() => handleDeletePayment(pay)}
-                                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-[10px] font-semibold transition-colors disabled:opacity-50"
-                                                title="Eliminar recibo duplicado o mal cargado"
+                                                onClick={() => {
+                                                  setOrderToCancel(ord);
+                                                  setCancelReason('');
+                                                }}
+                                                className="px-1.5 py-0.5 rounded bg-red-500/15 hover:bg-red-500/30 text-red-400 border border-red-500/30 text-[10px] font-semibold flex items-center gap-1 transition-colors"
+                                                title="Anular pedido de libreta y devolver productos al stock"
                                               >
                                                 <Trash2 className="w-3 h-3" />
-                                                <span>{deletingPaymentId === pay.id ? '...' : 'Anular'}</span>
+                                                <span>Anular</span>
                                               </button>
                                             )}
                                           </div>
@@ -1234,22 +1115,162 @@ export function CustomerAccountsPanel({
                             </div>
                           )}
                         </div>
-                      )}
-                    </div>
-                  );
-                })()}
-              </>
-            ) : null}
-          </div>
-        )}
-      </div>
+
+                        {/* Bloque 2: Historial ya Saldado & Recibos de Pago (desplegable) */}
+                        {(settledOrders.length > 0 || paymentsList.length > 0) && (
+                          <div className="border border-card-border rounded-lg overflow-hidden bg-[#0b0e14]/60">
+                            <button
+                              type="button"
+                              onClick={() => setShowSettledHistory((v) => !v)}
+                              className="w-full px-3.5 py-2.5 bg-[#0d121c] hover:bg-[#121a28] flex items-center justify-between gap-2 text-xs font-mono transition-colors"
+                            >
+                              <span className="flex items-center gap-2 text-muted-foreground font-semibold">
+                                <History className="w-3.5 h-3.5 text-emerald-400" />
+                                <span>Historial ya Saldado & Pagos</span>
+                                <span className="text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                                  {settledOrders.length} orden(es) saldada(s) &bull; {paymentsList.length} pago(s)
+                                </span>
+                              </span>
+                              {showSettledHistory ? (
+                                <ChevronUp className="w-4 h-4 text-muted-foreground" />
+                              ) : (
+                                <ChevronDown className="w-4 h-4 text-muted-foreground" />
+                              )}
+                            </button>
+
+                            {showSettledHistory && (
+                              <div className="border-t border-card-border overflow-x-auto text-xs">
+                                <table className="w-full text-left">
+                                  <thead className="bg-[#090d16] text-[10px] font-mono uppercase text-muted-foreground border-b border-card-border">
+                                    <tr>
+                                      <th className="py-2 px-3">Fecha</th>
+                                      <th className="py-2 px-3">Concepto / Comprobante</th>
+                                      <th className="py-2 px-3 text-right">Debe (Saldado)</th>
+                                      <th className="py-2 px-3 text-right">Haber (Pagos)</th>
+                                      <th className="py-2 px-3 text-center">Acción</th>
+                                    </tr>
+                                  </thead>
+                                  <tbody className="divide-y divide-card-border font-mono text-[11px]">
+                                    {settledOrders.map((ord: any) => (
+                                      <tr key={`settled-${ord.id}`} className="hover:bg-muted/10 opacity-85">
+                                        <td className="py-2 px-3 text-muted-foreground">
+                                          {new Date(ord.createdAt).toLocaleDateString('es-PY')}
+                                        </td>
+                                        <td className="py-2 px-3">
+                                          <div className="flex items-center gap-1.5 flex-wrap">
+                                            <span className="font-bold text-foreground flex items-center gap-1">
+                                              <ArrowUpRight className="w-3 h-3 text-emerald-400" />
+                                              {ord.saleNumber}
+                                            </span>
+                                            <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                                              SALDADO
+                                            </span>
+                                          </div>
+                                          <span className="text-[10px] text-sky-300/80 block font-sans">
+                                            Obra: {getOrderProjectLabel(ord)}
+                                          </span>
+                                          <span className="text-[10px] text-muted-foreground block font-sans">
+                                            {ord.items?.length || 0} ítems &bull;{' '}
+                                            {ord.invoice ? 'Facturado SIFEN' : 'Orden sin facturar'}
+                                          </span>
+                                        </td>
+                                        <td className="py-2 px-3 text-right font-semibold text-muted-foreground">
+                                          {formatCurrencyPYG(Number(ord.grandTotal))}
+                                        </td>
+                                        <td className="py-2 px-3 text-right text-muted-foreground">-</td>
+                                        <td className="py-2 px-3 text-center">
+                                          <button
+                                            type="button"
+                                            onClick={() => onViewInvoice(ord)}
+                                            className="text-[10px] text-primary hover:underline"
+                                          >
+                                            Ver Orden
+                                          </button>
+                                        </td>
+                                      </tr>
+                                    ))}
+
+                                    {paymentsList.map((pay: any) => {
+                                      const isFullPaymentNote =
+                                        String(pay.notes || '').toLowerCase().includes('pago total') ||
+                                        String(pay.notes || '').toLowerCase().includes('saldado');
+                                      return (
+                                        <tr key={pay.id} className="bg-emerald-500/5 hover:bg-emerald-500/10">
+                                          <td className="py-2 px-3 text-muted-foreground">
+                                            {new Date(pay.createdAt).toLocaleDateString('es-PY')}
+                                          </td>
+                                          <td className="py-2 px-3">
+                                            <span className="font-bold text-emerald-400 flex items-center gap-1">
+                                              <ArrowDownLeft className="w-3 h-3 text-emerald-400" />
+                                              {isFullPaymentNote ? 'Pago Total / Saldado' : 'Abono a Cuenta'} &bull;{' '}
+                                              {pay.receiptNumber}
+                                            </span>
+                                            <span className="text-[10px] text-muted-foreground block font-sans">
+                                              {pay.paymentMethod.replace(/_/g, ' ')}
+                                              {pay.paymentReference ? ` (Ref: ${pay.paymentReference})` : ''}
+                                              {pay.notes ? ` - "${pay.notes}"` : ''}
+                                            </span>
+                                          </td>
+                                          <td className="py-2 px-3 text-right text-muted-foreground">-</td>
+                                          <td className="py-2 px-3 text-right font-bold text-emerald-400">
+                                            {formatCurrencyPYG(Number(pay.amount))}
+                                          </td>
+                                          <td className="py-2 px-3 text-center">
+                                            <div className="inline-flex items-center gap-1.5">
+                                              <button
+                                                type="button"
+                                                onClick={() =>
+                                                  setReceiptModalState({
+                                                    payment: pay,
+                                                    customerAddress: selectedDetail.customer?.address || null,
+                                                    customerPhone: selectedDetail.customer?.phone || null,
+                                                    remainingBalanceAfter: selectedDetail.currentBalance,
+                                                  })
+                                                }
+                                                className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-emerald-500/30 hover:border-emerald-400 text-emerald-300 text-[10px] font-semibold transition-colors"
+                                                title="Ver, descargar en PDF o imprimir recibo de dinero"
+                                              >
+                                                <Printer className="w-3 h-3" />
+                                                <span>Recibo / PDF</span>
+                                              </button>
+                                              {isAdmin && (
+                                                <button
+                                                  type="button"
+                                                  disabled={deletingPaymentId === pay.id}
+                                                  onClick={() => handleDeletePayment(pay)}
+                                                  className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-[10px] font-semibold transition-colors disabled:opacity-50"
+                                                  title="Eliminar recibo duplicado o mal cargado"
+                                                >
+                                                  <Trash2 className="w-3 h-3" />
+                                                  <span>{deletingPaymentId === pay.id ? '...' : 'Anular'}</span>
+                                                </button>
+                                              )}
+                                            </div>
+                                          </td>
+                                        </tr>
+                                      );
+                                    })}
+                                  </tbody>
+                                </table>
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </>
+              ) : null}
+            </div>
+          )}
+        </div>
       )}
 
       {/* ================= MODAL 1: REGISTRAR PAGO A CUENTA (COBRO DE VIERNES) ================= */}
       {showPaymentModal && paymentCustomer && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4">
-          <div className="relative w-full max-w-md bg-card border border-card-border rounded-xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-150">
-            <div className="p-4 border-b border-card-border bg-[#0b0e14] flex items-center justify-between">
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 overflow-y-auto overscroll-contain">
+          <div className="relative w-full max-w-lg bg-card border border-card-border rounded-xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh] my-auto animate-in fade-in zoom-in-95 duration-150">
+            <div className="p-4 border-b border-card-border bg-[#0b0e14] flex items-center justify-between shrink-0">
               <div className="flex items-center gap-2">
                 <Receipt className="w-4 h-4 text-emerald-400" />
                 <h3 className="text-sm font-semibold text-foreground">
@@ -1267,96 +1288,117 @@ export function CustomerAccountsPanel({
               </button>
             </div>
 
-            <form onSubmit={handleSavePayment} className="p-4 space-y-3.5 text-xs font-sans">
-              <div className="p-2.5 rounded-lg bg-[#0d121c] border border-card-border font-mono text-[11px] flex items-center justify-between gap-2">
-                <div>
-                  <div className="text-muted-foreground">Cliente: <strong className="text-foreground">{paymentCustomer.name}</strong></div>
-                  <div className="text-muted-foreground text-[10px]">RUC: {paymentCustomer.ruc}</div>
-                </div>
-                {(paymentCustomer.currentBalance || 0) > 0 && (
-                  <div className="text-right">
-                    <span className="text-[9px] text-muted-foreground block">Saldo Total</span>
-                    <strong className="text-amber-400">{formatCurrencyPYG(paymentCustomer.currentBalance || 0)}</strong>
+            <form onSubmit={handleSavePayment} className="flex flex-col flex-1 min-h-0 text-xs font-sans">
+              <div className="p-4 space-y-3.5 overflow-y-auto overscroll-contain flex-1 min-h-0">
+                <div className="p-2.5 rounded-lg bg-[#0d121c] border border-card-border font-mono text-[11px] flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-muted-foreground">Cliente: <strong className="text-foreground">{paymentCustomer.name}</strong></div>
+                    <div className="text-muted-foreground text-[10px]">RUC: {paymentCustomer.ruc}</div>
                   </div>
-                )}
-              </div>
-
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-[11px] font-mono text-muted-foreground">
-                    Monto a Cobrar (Gs.) *
-                  </label>
-                  {(paymentCustomer.currentBalance || 0) > 0 && Number(paymentAmount) !== paymentCustomer.currentBalance && (
-                    <button
-                      type="button"
-                      onClick={() => setPaymentAmount(String(paymentCustomer.currentBalance))}
-                      className="text-[10px] font-mono text-emerald-400 hover:underline font-bold"
-                    >
-                      Cargar Total ({formatCurrencyPYG(paymentCustomer.currentBalance || 0)})
-                    </button>
+                  {(paymentCustomer.currentBalance || 0) > 0 && (
+                    <div className="text-right">
+                      <span className="text-[9px] text-muted-foreground block">Saldo Total</span>
+                      <strong className="text-amber-400">{formatCurrencyPYG(paymentCustomer.currentBalance || 0)}</strong>
+                    </div>
                   )}
                 </div>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  step="1"
-                  value={paymentAmount}
-                  onChange={(e) => setPaymentAmount(e.target.value)}
-                  onFocus={(e) => e.target.select()}
-                  placeholder="Ej: 300000"
-                  className="w-full bg-[#0d121c] border border-card-border rounded-md px-3 py-2 text-foreground font-mono text-sm font-bold focus:outline-none focus:border-primary"
-                />
-              </div>
 
-              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-[11px] font-mono text-muted-foreground mb-1">Medio de Pago</label>
-                  <select
-                    value={paymentMethod}
-                    onChange={(e: any) => setPaymentMethod(e.target.value)}
-                    className="w-full bg-[#0d121c] border border-card-border rounded-md px-2 py-1.5 text-foreground"
-                  >
-                    <option value="EFECTIVO">Efectivo</option>
-                    <option value="TRANSFERENCIA_BANCARIA">Transferencia SIPAP</option>
-                    <option value="CHEQUE">Cheque al Día</option>
-                  </select>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-[11px] font-mono text-muted-foreground">
+                      Monto a Cobrar (Gs.) *
+                    </label>
+                    {(paymentCustomer.currentBalance || 0) > 0 && Number(paymentAmount) !== paymentCustomer.currentBalance && (
+                      <button
+                        type="button"
+                        onClick={() => setPaymentAmount(String(paymentCustomer.currentBalance))}
+                        className="text-[10px] font-mono text-emerald-400 hover:underline font-bold"
+                      >
+                        Cargar Total ({formatCurrencyPYG(paymentCustomer.currentBalance || 0)})
+                      </button>
+                    )}
+                  </div>
+                  <input
+                    type="number"
+                    required
+                    min="1"
+                    step="1"
+                    value={paymentAmount}
+                    onChange={(e) => setPaymentAmount(e.target.value)}
+                    onFocus={(e) => e.target.select()}
+                    placeholder="Ej: 300000"
+                    className="w-full bg-[#0d121c] border border-card-border rounded-md px-3 py-2 text-foreground font-mono text-sm font-bold focus:outline-none focus:border-primary"
+                  />
                 </div>
+
+                <div className={paymentMethod === 'MIXTO' ? '' : 'grid grid-cols-2 gap-2'}>
+                  <div>
+                    <label className="block text-[11px] font-mono text-muted-foreground mb-1">Medio de Pago</label>
+                    <select
+                      value={paymentMethod}
+                      onChange={(e: any) => {
+                        const next = e.target.value;
+                        setPaymentMethod(next);
+                        if (next === 'MIXTO') {
+                          setPaymentSplits(createDefaultPaymentSplits());
+                        }
+                      }}
+                      className="w-full bg-[#0d121c] border border-card-border rounded-md px-2 py-1.5 text-foreground"
+                    >
+                      <option value="EFECTIVO">Efectivo</option>
+                      <option value="TRANSFERENCIA_BANCARIA">Transferencia SIPAP</option>
+                      <option value="TARJETA_CREDITO">Tarjeta Crédito</option>
+                      <option value="TARJETA_DEBITO">Tarjeta Débito</option>
+                      <option value="CHEQUE">Cheque al Día</option>
+                      <option value="MIXTO">Mixto / Dividido (Efectivo + Transf. + Tarjeta)</option>
+                    </select>
+                  </div>
+
+                  {paymentMethod !== 'MIXTO' && (
+                    <div>
+                      <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                        N° Comprobante / Ref.
+                      </label>
+                      <input
+                        type="text"
+                        value={paymentReference}
+                        onChange={(e) => setPaymentReference(e.target.value)}
+                        placeholder={paymentMethod === 'TRANSFERENCIA_BANCARIA' ? 'Obligatorio SIPAP' : 'Opcional'}
+                        className="w-full bg-[#0d121c] border border-card-border rounded-md px-2 py-1.5 text-foreground font-mono"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {paymentMethod === 'MIXTO' && (
+                  <PaymentSplitEditor
+                    totalAmount={Number(paymentAmount) || 0}
+                    splits={paymentSplits}
+                    onChange={setPaymentSplits}
+                  />
+                )}
 
                 <div>
                   <label className="block text-[11px] font-mono text-muted-foreground mb-1">
-                    N° Comprobante / Ref.
+                    Observación / Nota (Opcional)
                   </label>
                   <input
                     type="text"
-                    value={paymentReference}
-                    onChange={(e) => setPaymentReference(e.target.value)}
-                    placeholder={paymentMethod === 'TRANSFERENCIA_BANCARIA' ? 'Obligatorio SIPAP' : 'Opcional'}
-                    className="w-full bg-[#0d121c] border border-card-border rounded-md px-2 py-1.5 text-foreground font-mono"
+                    value={paymentNotes}
+                    onChange={(e) => setPaymentNotes(e.target.value)}
+                    placeholder="Ej: Entrega viernes semana 1 de obra"
+                    className="w-full bg-[#0d121c] border border-card-border rounded-md px-3 py-1.5 text-foreground"
                   />
+                </div>
+
+                <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-300 font-mono">
+                  &bull; Solo la parte en <strong>Efectivo</strong> suma al cajón de caja activa del día; Transferencia y Tarjetas no descuadran el efectivo.
+                  <br />
+                  &bull; El saldo del cliente disminuye en el acto.
                 </div>
               </div>
 
-              <div>
-                <label className="block text-[11px] font-mono text-muted-foreground mb-1">
-                  Observación / Nota (Opcional)
-                </label>
-                <input
-                  type="text"
-                  value={paymentNotes}
-                  onChange={(e) => setPaymentNotes(e.target.value)}
-                  placeholder="Ej: Entrega viernes semana 1 de obra"
-                  className="w-full bg-[#0d121c] border border-card-border rounded-md px-3 py-1.5 text-foreground"
-                />
-              </div>
-
-              <div className="p-2.5 rounded-lg bg-emerald-500/10 border border-emerald-500/20 text-[10px] text-emerald-300 font-mono">
-                &bull; El dinero ingresa automáticamente a la caja activa del día para el arqueo.
-                <br />
-                &bull; El saldo del cliente disminuye en el acto.
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2 border-t border-card-border">
+              <div className="px-4 py-3 border-t border-card-border bg-[#0b0e14]/90 flex justify-end gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => setShowPaymentModal(false)}

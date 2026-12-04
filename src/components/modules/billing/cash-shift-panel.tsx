@@ -27,6 +27,13 @@ import {
   Clock,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import {
+  getSaleCashAmount,
+  getSaleTransferAmount,
+  getSaleCardAmount,
+  hasMissingTransferReference,
+  formatPaymentBreakdownSummary,
+} from '@/shared/utils/payment-breakdown';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import {
@@ -912,16 +919,23 @@ export function CashShiftPanel({
 
             for (const s of currentShift.sales || []) {
               const isCreditAccount = s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO';
+              const isMixed = !isCreditAccount && s.paymentMethod === 'MIXTO';
+              const cashPart = !isCreditAccount ? getSaleCashAmount(s) : 0;
+              const transferPart = !isCreditAccount ? getSaleTransferAmount(s) : 0;
+              const cardPart = !isCreditAccount ? getSaleCardAmount(s) : 0;
               const isTransfer = !isCreditAccount && s.paymentMethod === 'TRANSFERENCIA_BANCARIA';
               const isCash = !isCreditAccount && s.paymentMethod === 'EFECTIVO';
-              const isCashCountedInDrawer = isCash && s.paymentCondition === 'CONTADO' && s.status === 'COMPLETED';
+              const isCashCountedInDrawer =
+                !isCreditAccount && s.paymentCondition === 'CONTADO' && s.status === 'COMPLETED' && cashPart > 0;
               const displayAmount =
                 s.isScheduled && s.status !== 'COMPLETED' && Number(s.downPayment || 0) > 0
                   ? Number(s.downPayment)
                   : Number(s.grandTotal || 0);
 
               const categories: TurnItem['categories'] = [];
-              if (isTransfer || (!isCash && !isCreditAccount)) categories.push('TRANSFER');
+              if (isTransfer || transferPart > 0 || cardPart > 0 || (!isCash && !isMixed && !isCreditAccount)) {
+                categories.push('TRANSFER');
+              }
               if (isCashCountedInDrawer) categories.push('CASH');
               if (isCreditAccount) categories.push('LIBRETA');
 
@@ -932,7 +946,12 @@ export function CashShiftPanel({
               if (s.invoice?.invoiceNumber) {
                 subtitleParts.push(`Fact: ${s.invoice.invoiceNumber}`);
               }
-              if (isTransfer) {
+              if (isMixed) {
+                subtitleParts.push(formatPaymentBreakdownSummary(s));
+                if (isCashCountedInDrawer) {
+                  subtitleParts.push(`Efectivo al cajón: ${formatCurrencyPYG(cashPart)}`);
+                }
+              } else if (isTransfer) {
                 subtitleParts.push(
                   s.paymentReference?.trim()
                     ? `Ref. SIPAP: ${s.paymentReference.trim()}`
@@ -948,6 +967,8 @@ export function CashShiftPanel({
                 subtitleParts.push(`${String(s.paymentMethod || '').replace(/_/g, ' ')} (No cajón)`);
               }
 
+              const missingRef = hasMissingTransferReference(s);
+
               turnItems.push({
                 id: `sale-${s.id}`,
                 kind: 'SALE',
@@ -956,6 +977,8 @@ export function CashShiftPanel({
                 subtitleParts,
                 badgeText: isCreditAccount
                   ? 'Venta Libreta'
+                  : isMixed
+                  ? 'Pago Mixto'
                   : isTransfer
                   ? 'Transferencia'
                   : isCashCountedInDrawer
@@ -963,6 +986,8 @@ export function CashShiftPanel({
                   : String(s.paymentMethod || 'Otro').replace(/_/g, ' '),
                 badgeClass: isCreditAccount
                   ? 'bg-purple-500/15 border-purple-500/30 text-purple-300'
+                  : isMixed
+                  ? 'bg-indigo-500/15 border-indigo-500/30 text-indigo-300'
                   : isTransfer
                   ? 'bg-sky-500/15 border-sky-500/30 text-sky-300'
                   : isCashCountedInDrawer
@@ -970,23 +995,29 @@ export function CashShiftPanel({
                   : 'bg-slate-500/15 border-slate-500/30 text-slate-300',
                 iconBoxClass: isCreditAccount
                   ? 'bg-purple-500/20 text-purple-300'
+                  : isMixed
+                  ? 'bg-indigo-500/20 text-indigo-300'
                   : isTransfer
                   ? 'bg-sky-500/20 text-sky-400'
                   : isCashCountedInDrawer
                   ? 'bg-emerald-500/20 text-emerald-400'
                   : 'bg-slate-500/20 text-slate-300',
-                iconType: isCreditAccount ? 'LIBRETA' : isTransfer ? 'BANK' : 'IN',
-                amountText: isCashCountedInDrawer
+                iconType: isCreditAccount ? 'LIBRETA' : isTransfer || (isMixed && cashPart === 0) ? 'BANK' : 'IN',
+                amountText: isMixed && isCashCountedInDrawer
+                  ? `+${formatCurrencyPYG(cashPart)} (cajón) / ${formatCurrencyPYG(displayAmount)}`
+                  : isCashCountedInDrawer
                   ? `+${formatCurrencyPYG(displayAmount)}`
                   : formatCurrencyPYG(displayAmount),
                 amountClass: isCreditAccount
                   ? 'text-purple-300'
+                  : isMixed
+                  ? 'text-indigo-300'
                   : isTransfer
                   ? 'text-sky-300'
                   : isCashCountedInDrawer
                   ? 'text-emerald-400'
                   : 'text-slate-300',
-                missingTransferRef: isTransfer && !s.paymentReference?.trim(),
+                missingTransferRef: missingRef,
                 settledInShift: isCreditAccount && settledCreditSet.has(s.id),
                 categories,
               });
@@ -1097,6 +1128,12 @@ export function CashShiftPanel({
                       Transferencias ({metrics?.transferSalesCount || 0}):{' '}
                       <strong>{formatCurrencyPYG(metrics?.transferSalesTotal || 0)}</strong>
                     </span>
+                    {(metrics?.cardSalesTotal || 0) > 0 && (
+                      <span className="px-2 py-1 rounded bg-[#0d121c] border border-indigo-500/25 text-indigo-300">
+                        Tarjetas ({metrics?.cardSalesCount || 0}):{' '}
+                        <strong>{formatCurrencyPYG(metrics?.cardSalesTotal || 0)}</strong>
+                      </span>
+                    )}
                     <span className="px-2 py-1 rounded bg-[#0d121c] border border-purple-500/25 text-purple-300">
                       Libreta Pendiente ({metrics?.creditSalesPendingCount ?? metrics?.creditSalesCount ?? 0}):{' '}
                       <strong>

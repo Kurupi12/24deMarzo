@@ -2,6 +2,11 @@
 
 import React, { useState, useEffect } from 'react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import {
+  normalizePaymentBreakdown,
+  hasMissingTransferReference,
+  PAYMENT_METHOD_LABELS,
+} from '@/shared/utils/payment-breakdown';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import {
@@ -256,6 +261,41 @@ export function SalesHistoryTable({
                           </span>
                         )}
                       </>
+                    ) : s.paymentMethod === 'MIXTO' ? (
+                      <>
+                        <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-500/15 border border-indigo-500/30 text-indigo-300 text-[10px] font-mono font-bold">
+                          PAGO MIXTO
+                        </span>
+                        <div className="space-y-0.5 mt-0.5">
+                          {normalizePaymentBreakdown(s).map((item, idx) => (
+                            <span key={idx} className="block text-[10px] text-muted-foreground">
+                              {PAYMENT_METHOD_LABELS[item.method] || item.method}:{' '}
+                              <strong className="text-foreground font-mono">
+                                {formatCurrencyPYG(item.amount)}
+                              </strong>
+                              {item.reference ? ` (${item.reference})` : ''}
+                            </span>
+                          ))}
+                        </div>
+                        {s.status === 'CANCELLED' && s.deliveryNotes ? (
+                          <span
+                            className="block text-[9.5px] font-mono text-danger/90 truncate max-w-[160px] mt-0.5"
+                            title={s.deliveryNotes}
+                          >
+                            {s.deliveryNotes}
+                          </span>
+                        ) : hasMissingTransferReference(s) ? (
+                          <button
+                            type="button"
+                            onClick={() => onEditCustomer?.(s)}
+                            disabled={!onEditCustomer}
+                            title="Hacer clic para cargar el N° de comprobante SIPAP"
+                            className="mt-0.5 inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/40 text-amber-300 text-[9.5px] font-mono font-bold hover:bg-amber-500/25 transition-colors"
+                          >
+                            Falta comprobante
+                          </button>
+                        ) : null}
+                      </>
                     ) : (
                       <>
                         <span className="block text-foreground">{s.paymentCondition}</span>
@@ -276,7 +316,7 @@ export function SalesHistoryTable({
                           >
                             Ref: {s.paymentReference}
                           </span>
-                        ) : s.paymentMethod === 'TRANSFERENCIA_BANCARIA' && s.status !== 'CANCELLED' ? (
+                        ) : hasMissingTransferReference(s) ? (
                           <button
                             type="button"
                             onClick={() => onEditCustomer?.(s)}

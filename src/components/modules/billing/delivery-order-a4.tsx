@@ -4,6 +4,10 @@ import React from 'react';
 import { Scissors } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { numberToWordsPYG } from '@/shared/utils/number-to-words';
+import {
+  formatPaymentBreakdownSummary,
+  hasMissingTransferReference,
+} from '@/shared/utils/payment-breakdown';
 
 interface DeliveryOrderA4Props {
   sale: any;
@@ -134,20 +138,27 @@ export function DeliveryOrderA4({ sale }: DeliveryOrderA4Props) {
           </div>
 
           {(sale.paymentReference ||
-            (sale.paymentMethod === 'TRANSFERENCIA_BANCARIA' && sale.paymentCondition !== 'A_CUENTA')) && (
-            <div className="col-span-12 pt-0.5 text-[8px] bg-neutral-100 border border-neutral-300 px-1.5 py-0.5 font-mono flex items-center justify-between mt-0.5">
+            sale.paymentMethod === 'MIXTO' ||
+            hasMissingTransferReference(sale)) && (
+            <div className="col-span-12 pt-0.5 text-[8px] bg-neutral-100 border border-neutral-300 px-1.5 py-0.5 font-mono flex items-center justify-between gap-2 mt-0.5">
               <span>
                 <strong className="text-black">Forma de Pago: </strong>
-                {sale.paymentMethod?.replace(/_/g, ' ')}
+                {sale.paymentMethod === 'MIXTO'
+                  ? `MIXTO (${formatPaymentBreakdownSummary(sale)})`
+                  : sale.paymentMethod?.replace(/_/g, ' ')}
               </span>
-              <span>
-                <strong className="text-black">N° Comprobante / Ref. Transferencia: </strong>
-                {sale.paymentReference ? (
-                  <strong className="text-black underline font-bold">{sale.paymentReference}</strong>
-                ) : (
-                  <strong className="text-black font-bold">PENDIENTE AL RECIBIR</strong>
-                )}
-              </span>
+              {sale.paymentMethod !== 'MIXTO' || hasMissingTransferReference(sale) || sale.paymentReference ? (
+                <span className="shrink-0">
+                  <strong className="text-black">N° Comprobante / Ref.: </strong>
+                  {sale.paymentReference ? (
+                    <strong className="text-black underline font-bold">{sale.paymentReference}</strong>
+                  ) : hasMissingTransferReference(sale) ? (
+                    <strong className="text-black font-bold">PENDIENTE AL RECIBIR</strong>
+                  ) : (
+                    <span className="text-neutral-600">-</span>
+                  )}
+                </span>
+              ) : null}
             </div>
           )}
 

@@ -14,6 +14,7 @@ import { EditSaleCustomerModal } from './edit-sale-customer-modal';
 import { EmitSaleInvoiceModal } from './emit-sale-invoice-modal';
 import { ReceiptText, History, Landmark, DollarSign, Receipt, CheckCircle2, BookOpen, Calendar, FileSpreadsheet, Lock, Ban, X, Loader2 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { hasMissingTransferReference } from '@/shared/utils/payment-breakdown';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 
@@ -119,14 +120,7 @@ export function BillingView() {
   const activeSales = sales.filter((s) => s.status !== 'CANCELLED');
   const totalBilled = activeSales.reduce((sum, s) => sum + Number(s.grandTotal), 0);
   const totalVat10 = activeSales.reduce((sum, s) => sum + Number(s.vat10Amount), 0);
-  const missingTransferRefsCount = sales.filter(
-    (s) =>
-      s.paymentMethod === 'TRANSFERENCIA_BANCARIA' &&
-      s.paymentCondition !== 'A_CUENTA' &&
-      s.status !== 'QUOTATION' &&
-      s.status !== 'CANCELLED' &&
-      !s.paymentReference
-  ).length;
+  const missingTransferRefsCount = sales.filter((s) => hasMissingTransferReference(s)).length;
 
   return (
     <div className="space-y-5">

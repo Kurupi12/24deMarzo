@@ -4,6 +4,12 @@ import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-r
 import { verifyAndConsumeSupervisorOtp } from '@/lib/auth/otp-verifier';
 import { getSessionUser } from '@/lib/auth/session';
 import { AppError } from '@/shared/errors/app-error';
+import {
+  getSaleCashAmount,
+  getSaleTransferAmount,
+  getSaleCardAmount,
+  hasMissingTransferReference,
+} from '@/shared/utils/payment-breakdown';
 
 export const dynamic = 'force-dynamic';
 
@@ -38,6 +44,7 @@ export async function GET() {
             paymentMethod: true,
             paymentCondition: true,
             paymentReference: true,
+            paymentBreakdown: true,
             grandTotal: true,
             isScheduled: true,
             downPayment: true,
@@ -115,11 +122,14 @@ export async function GET() {
     // 4. Calcular métricas en vivo si hay turno abierto
     let metrics = null;
     if (currentShift) {
-      // Solo ventas CONTADO en efectivo ingresan dinero a caja (A_CUENTA y CREDITO no ingresan efectivo hoy)
+      // Solo ventas CONTADO en efectivo (o tramo efectivo de pago mixto) ingresan dinero a caja
       const cashSalesList = currentShift.sales.filter(
-        (s) => s.paymentMethod === 'EFECTIVO' && s.paymentCondition === 'CONTADO' && s.status === 'COMPLETED'
+        (s) =>
+          s.paymentCondition === 'CONTADO' &&
+          s.status === 'COMPLETED' &&
+          getSaleCashAmount(s) > 0
       );
-      const cashSales = cashSalesList.reduce((sum, s) => sum + Number(s.grandTotal), 0);
+      const cashSales = cashSalesList.reduce((sum, s) => sum + getSaleCashAmount(s), 0);
       const cashSalesCount = cashSalesList.length;
 
       // Cobros de cuentas corrientes o pagos a cuenta de clientes cobrados en efectivo
@@ -145,11 +155,19 @@ export async function GET() {
       const opening = Number(currentShift.openingBalance);
       const expectedCashInDrawer = opening + cashSales + customerPaymentsCash + incomes - expenses - safeDeposits;
 
-      // Ventas del turno por Transferencia Bancaria y Libreta / A Cuenta (informativo, no entra al cajón físico)
+      // Ventas del turno por Transferencia Bancaria y Tarjetas (informativo, no entra al cajón físico)
       const transferSalesList = currentShift.sales.filter(
-        (s) => s.paymentMethod === 'TRANSFERENCIA_BANCARIA' && s.paymentCondition !== 'A_CUENTA'
+        (s) => s.paymentCondition !== 'A_CUENTA' && getSaleTransferAmount(s) > 0
       );
-      const transferSalesTotal = transferSalesList.reduce((sum, s) => sum + Number(s.grandTotal), 0);
+      const transferSalesTotal = transferSalesList.reduce(
+        (sum, s) => sum + getSaleTransferAmount(s),
+        0
+      );
+
+      const cardSalesList = currentShift.sales.filter(
+        (s) => s.paymentCondition !== 'A_CUENTA' && getSaleCardAmount(s) > 0
+      );
+      const cardSalesTotal = cardSalesList.reduce((sum, s) => sum + getSaleCardAmount(s), 0);
 
       const creditSalesList = currentShift.sales.filter(
         (s) => s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO'
@@ -206,6 +224,8 @@ export async function GET() {
         totalCashCollected,
         transferSalesTotal,
         transferSalesCount: transferSalesList.length,
+        cardSalesTotal,
+        cardSalesCount: cardSalesList.length,
         customerPaymentsTransferTotal,
         creditSalesTotal,
         creditSalesCount: creditSalesList.length,
@@ -220,13 +240,12 @@ export async function GET() {
       };
     }
 
-    // 4.1 Transferencias SIPAP sin N° de comprobante (incluye días anteriores para que no se pase ningún cobro)
+    // 4.1 Transferencias SIPAP sin N° de comprobante (incluye días anteriores y ventas mixtas con transferencia)
     const pendingTransfersRaw = await prisma.sale.findMany({
       where: {
-        paymentMethod: 'TRANSFERENCIA_BANCARIA',
+        paymentMethod: { in: ['TRANSFERENCIA_BANCARIA', 'MIXTO'] },
         paymentCondition: { not: 'A_CUENTA' },
         status: { notIn: ['QUOTATION', 'CANCELLED'] },
-        OR: [{ paymentReference: null }, { paymentReference: '' }],
       },
       orderBy: { createdAt: 'desc' },
       select: {
@@ -237,17 +256,21 @@ export async function GET() {
         grandTotal: true,
         paymentCondition: true,
         paymentMethod: true,
+        paymentReference: true,
+        paymentBreakdown: true,
         deliveryStatus: true,
         cashShiftId: true,
         createdAt: true,
       },
-      take: 100,
+      take: 150,
     });
 
-    const pendingTransfers = pendingTransfersRaw.map((t) => ({
-      ...t,
-      grandTotal: Number(t.grandTotal),
-    }));
+    const pendingTransfers = pendingTransfersRaw
+      .filter((t) => hasMissingTransferReference(t))
+      .map((t) => ({
+        ...t,
+        grandTotal: getSaleTransferAmount(t),
+      }));
     const pendingTransfersTotal = pendingTransfers.reduce((sum, t) => sum + t.grandTotal, 0);
 
     return NextResponse.json(
@@ -360,10 +383,10 @@ export async function POST(req: NextRequest) {
         );
       }
 
-      // 1. Ventas CONTADO cobradas en efectivo de mostrador
+      // 1. Ventas CONTADO cobradas en efectivo de mostrador (incluye tramo en efectivo de pagos mixtos)
       const cashSalesTotal = shift.sales
-        .filter((s) => s.paymentMethod === 'EFECTIVO' && s.paymentCondition === 'CONTADO' && s.status === 'COMPLETED')
-        .reduce((sum, s) => sum + Number(s.grandTotal), 0);
+        .filter((s) => s.paymentCondition === 'CONTADO' && s.status === 'COMPLETED')
+        .reduce((sum, s) => sum + getSaleCashAmount(s), 0);
 
       // 1.1 Cobros de cuentas corrientes o pagos a cuenta cobrados en efectivo
       const customerPaymentsCashTotal = (shift.customerPayments || [])
@@ -391,18 +414,11 @@ export async function POST(req: NextRequest) {
       const difference = actualDeclared - expectedInDrawer;
 
       // 6. Registrar en el acta de cierre las transferencias del turno que quedaron sin comprobante
-      const unconfirmedTransfers = shift.sales.filter(
-        (s) =>
-          s.paymentMethod === 'TRANSFERENCIA_BANCARIA' &&
-          s.paymentCondition !== 'A_CUENTA' &&
-          s.status !== 'QUOTATION' &&
-          s.status !== 'CANCELLED' &&
-          !s.paymentReference?.trim()
-      );
+      const unconfirmedTransfers = shift.sales.filter((s) => hasMissingTransferReference(s));
       const pendingAuditNote =
         unconfirmedTransfers.length > 0
           ? `[Transferencias sin comprobante al cierre (${unconfirmedTransfers.length}): ${unconfirmedTransfers
-              .map((s) => `${s.saleNumber} ${s.customerName} (${Number(s.grandTotal).toLocaleString('es-PY')} Gs)`)
+              .map((s) => `${s.saleNumber} ${s.customerName} (${getSaleTransferAmount(s).toLocaleString('es-PY')} Gs)`)
               .join(' | ')}]`
           : '';
       const combinedNotes = [shift.closingNotes?.trim(), notes?.trim(), pendingAuditNote].filter(Boolean).join(' — ') || null;

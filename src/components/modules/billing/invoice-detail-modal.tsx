@@ -19,6 +19,10 @@ import {
   Lock,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import {
+  formatPaymentBreakdownSummary,
+  hasMissingTransferReference,
+} from '@/shared/utils/payment-breakdown';
 import { DeliveryOrderA4 } from './delivery-order-a4';
 import { ReservationReceiptA4 } from './reservation-receipt-a4';
 import { QuotationA4 } from './quotation-a4';
@@ -67,10 +71,10 @@ export function InvoiceDetailModal({
   const blockPreviewExport = Boolean(isPreviewOnly && !isQuotation);
   const canIssueInvoiceNow = Boolean(
     onIssueInvoice &&
-      !isPreviewOnly &&
-      !isQuotation &&
-      sale.status !== 'CANCELLED' &&
-      (!invoice || invoice.sifenStatus === 'CANCELLED')
+    !isPreviewOnly &&
+    !isQuotation &&
+    sale.status !== 'CANCELLED' &&
+    (!invoice || invoice.sifenStatus === 'CANCELLED')
   );
   const mapsLink = sale.googleMapsUrl || sale.project?.googleMapsUrl;
 
@@ -292,8 +296,8 @@ export function InvoiceDetailModal({
               type="button"
               onClick={() => setActiveDoc('delivery_order')}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${activeDoc === 'delivery_order'
-                  ? 'bg-primary text-white shadow-sm'
-                  : 'text-muted-foreground hover:text-foreground'
+                ? 'bg-primary text-white shadow-sm'
+                : 'text-muted-foreground hover:text-foreground'
                 }`}
             >
               {isQuotation ? <FileSpreadsheet className="w-3.5 h-3.5" /> : <Truck className="w-3.5 h-3.5" />}
@@ -311,8 +315,8 @@ export function InvoiceDetailModal({
                 type="button"
                 onClick={() => setActiveDoc('invoice')}
                 className={`flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-semibold transition-all ${activeDoc === 'invoice'
-                    ? 'bg-primary text-white shadow-sm'
-                    : 'text-muted-foreground hover:text-foreground'
+                  ? 'bg-primary text-white shadow-sm'
+                  : 'text-muted-foreground hover:text-foreground'
                   }`}
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
@@ -519,7 +523,9 @@ export function InvoiceDetailModal({
                           .map((m: string) => m.replace(/_/g, ' '))
                           .join(', ') || 'PAGADO'})`
                         : `${sale.paymentCondition.replace(/_/g, ' ')} (Pendiente de pago)`
-                      : `${sale.paymentCondition?.replace(/_/g, ' ')} (${sale.paymentMethod?.replace(/_/g, ' ') || 'EFECTIVO'})`}
+                      : sale.paymentMethod === 'MIXTO'
+                        ? `${sale.paymentCondition?.replace(/_/g, ' ')} • MIXTO (${formatPaymentBreakdownSummary(sale)})`
+                        : `${sale.paymentCondition?.replace(/_/g, ' ')} (${sale.paymentMethod?.replace(/_/g, ' ') || 'EFECTIVO'})`}
                   </span>
                 </div>
                 {sale.paymentReference ? (
@@ -527,7 +533,7 @@ export function InvoiceDetailModal({
                     <span>Comprobante Ref:</span>
                     <span className="font-bold">{sale.paymentReference}</span>
                   </div>
-                ) : sale.paymentMethod === 'TRANSFERENCIA_BANCARIA' && sale.paymentCondition !== 'A_CUENTA' ? (
+                ) : hasMissingTransferReference(sale) ? (
                   <div className="flex justify-between text-amber-400 font-mono text-[10.5px]">
                     <span>Comprobante SIPAP:</span>
                     <span className="font-bold">PENDIENTE AL RECIBIR</span>

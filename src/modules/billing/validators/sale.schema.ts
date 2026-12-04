@@ -8,6 +8,19 @@ export const SaleItemSchema = z.object({
   vatRate: z.enum(['IVA_10', 'IVA_5', 'EXEMPT']),
 });
 
+export const PaymentSplitSchema = z.object({
+  method: z.enum([
+    'EFECTIVO',
+    'TARJETA_DEBITO',
+    'TARJETA_CREDITO',
+    'TRANSFERENCIA_BANCARIA',
+    'CHEQUE',
+    'BILLETERA_ELECTRONICA',
+  ]),
+  amount: z.number().positive('Cada tramo de pago debe ser mayor a 0'),
+  reference: z.string().optional().nullable(),
+});
+
 export const CreateSaleSchema = z.object({
   customerName: z
     .string()
@@ -37,9 +50,11 @@ export const CreateSaleSchema = z.object({
     'TRANSFERENCIA_BANCARIA',
     'CHEQUE',
     'BILLETERA_ELECTRONICA',
+    'MIXTO',
   ]),
   creditTermDays: z.number().int().min(0).optional().default(0),
   paymentReference: z.string().optional().nullable(),
+  paymentBreakdown: z.array(PaymentSplitSchema).optional().nullable(),
   cashShiftId: z.string().uuid().optional().nullable(),
   projectId: z.string().uuid().optional().nullable(),
   driverId: z.string().uuid().optional().nullable(),

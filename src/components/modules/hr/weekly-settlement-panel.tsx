@@ -99,7 +99,11 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
       const res = await fetch(`/api/v1/hr/settlements?startDate=${startDate}&endDate=${endDate}`);
       const json = await res.json();
       if (json.success && json.data) {
-        setSettlements(json.data.settlements || []);
+        const nextList: SettlementEmployeeData[] = json.data.settlements || [];
+        setSettlements(nextList);
+        setSelectedSettlementForReceipt((prev) =>
+          prev ? nextList.find((item) => item.id === prev.id) || prev : null
+        );
         setClosedPeriod(json.data.closedPeriod || null);
         setSummary(json.data.summary || {
           totalEmployees: 0,
@@ -515,11 +519,19 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
                           )}
                         </td>
                         <td className="py-2.5 px-3 text-right">
-                          <span className={`text-sm font-black ${
-                            emp.isOverdrawn ? 'text-amber-400' : 'text-emerald-400'
-                          }`}>
+                          <span className={`text-sm font-black ${emp.isOverdrawn ? 'text-amber-400' : 'text-emerald-400'
+                            }`}>
                             {formatCurrencyPYG(emp.netPayable)}
                           </span>
+                          {emp.cashPayout && (
+                            <div
+                              className="text-[10px] font-mono text-emerald-400 font-semibold whitespace-nowrap mt-0.5 flex items-center justify-end gap-1"
+                              title={`Egreso descontado de Caja: ${formatCurrencyPYG(emp.cashPayout.amount)}`}
+                            >
+                              <CheckCircle2 className="w-3 h-3 text-emerald-400" />
+                              <span>Descontado de Caja</span>
+                            </div>
+                          )}
                           {emp.isOverdrawn && emp.overdraftAmount && emp.overdraftAmount > 0 && (
                             <div className="text-[10px] font-mono text-rose-400 font-bold whitespace-nowrap mt-0.5">
                               Sobregiro: -{formatCurrencyPYG(emp.overdraftAmount)}
@@ -756,11 +768,11 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
                                   Primer descuento:{' '}
                                   {emp.financedLoans?.[0]?.firstDeductionDate
                                     ? new Date(emp.financedLoans[0].firstDeductionDate).toLocaleDateString('es-PY', {
-                                        day: '2-digit',
-                                        month: '2-digit',
-                                        year: 'numeric',
-                                        timeZone: 'UTC',
-                                      })
+                                      day: '2-digit',
+                                      month: '2-digit',
+                                      year: 'numeric',
+                                      timeZone: 'UTC',
+                                    })
                                     : 'Siguiente período semanal'}
                                 </span>
                               </div>
@@ -784,6 +796,7 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
           period={{ startDate, endDate }}
           isOpen={!!selectedSettlementForReceipt}
           onClose={() => setSelectedSettlementForReceipt(null)}
+          onCashPayoutUpdated={fetchSettlements}
         />
       )}
 

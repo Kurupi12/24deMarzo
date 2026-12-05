@@ -58,47 +58,66 @@ export async function GET(req: NextRequest) {
 
     const isClosed = Boolean(periodClose);
 
-    // Obtener colaboradores activos con sus adelantos y préstamos/cuotas del período
-    const employees = await prisma.employee.findMany({
-      where: { status: 'ACTIVE' },
-      include: {
-        salaryStructure: true,
-        advancePayments: {
-          where: {
-            requestDate: {
-              gte: startDate,
-              lte: endDate,
+    const [employees, salaryCashMoves] = await Promise.all([
+      prisma.employee.findMany({
+        where: { status: 'ACTIVE' },
+        include: {
+          salaryStructure: true,
+          advancePayments: {
+            where: {
+              requestDate: {
+                gte: startDate,
+                lte: endDate,
+              },
+              status: 'APPROVED',
             },
-            status: 'APPROVED',
+            orderBy: { requestDate: 'asc' },
           },
-          orderBy: { requestDate: 'asc' },
+          loans: isClosed
+            ? {
+                include: {
+                  installments: {
+                    where: {
+                      settlementPeriod: periodKey,
+                    },
+                    orderBy: { installmentNumber: 'asc' },
+                  },
+                },
+              }
+            : {
+                where: { status: 'ACTIVE' },
+                include: {
+                  installments: {
+                    where: {
+                      isDeducted: false,
+                      isSkipped: false,
+                    },
+                    orderBy: { installmentNumber: 'asc' },
+                  },
+                },
+              },
         },
-        loans: isClosed
-          ? {
-              include: {
-                installments: {
-                  where: {
-                    settlementPeriod: periodKey,
-                  },
-                  orderBy: { installmentNumber: 'asc' },
-                },
-              },
-            }
-          : {
-              where: { status: 'ACTIVE' },
-              include: {
-                installments: {
-                  where: {
-                    isDeducted: false,
-                    isSkipped: false,
-                  },
-                  orderBy: { installmentNumber: 'asc' },
-                },
-              },
-            },
-      },
-      orderBy: [{ jobTitle: 'asc' }, { lastName: 'asc' }],
-    });
+        orderBy: [{ jobTitle: 'asc' }, { lastName: 'asc' }],
+      }),
+      prisma.cashMovement.findMany({
+        where: {
+          category: 'SALARIO_SEMANAL',
+          receiptNo: { startsWith: `SAL-${periodKey}:` },
+        },
+        include: {
+          shift: { select: { isOpen: true } },
+        },
+      }),
+    ]);
+
+    const cashMoveByEmpCode = new Map<string, (typeof salaryCashMoves)[number]>();
+    for (const mov of salaryCashMoves) {
+      const prefix = `SAL-${periodKey}:`;
+      if (mov.receiptNo && mov.receiptNo.startsWith(prefix)) {
+        const empCode = mov.receiptNo.slice(prefix.length);
+        cashMoveByEmpCode.set(empCode, mov);
+      }
+    }
 
     const endDateExtended = new Date(endDate.getTime() + 2 * 24 * 60 * 60 * 1000);
 
@@ -172,6 +191,8 @@ export async function GET(req: NextRequest) {
       const totalDeductions = effectiveAdvances + totalLoans;
       const netPayable = Math.max(0, weeklySalary - totalDeductions);
 
+      const cashMov = cashMoveByEmpCode.get(emp.code);
+
       return {
         id: emp.id,
         code: emp.code,
@@ -193,6 +214,15 @@ export async function GET(req: NextRequest) {
         hasFinancedOverdraft,
         financedOverdraftAmount,
         financedLoans,
+        cashPayout: cashMov
+          ? {
+              movementId: cashMov.id,
+              amount: Number(cashMov.amount),
+              receiptNo: cashMov.receiptNo,
+              createdAt: cashMov.createdAt,
+              shiftIsOpen: cashMov.shift?.isOpen ?? false,
+            }
+          : null,
       };
     });
 

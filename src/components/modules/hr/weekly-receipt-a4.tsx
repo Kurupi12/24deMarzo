@@ -47,6 +47,13 @@ export interface SettlementEmployeeData {
     installmentAmount: number;
     firstDeductionDate?: string | Date;
   }>;
+  cashPayout?: {
+    movementId: string;
+    amount: number;
+    receiptNo: string | null;
+    createdAt: string | Date;
+    shiftIsOpen: boolean;
+  } | null;
 }
 
 interface WeeklyReceiptA4Props {

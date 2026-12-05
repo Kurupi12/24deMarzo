@@ -326,6 +326,10 @@ export async function GET(req: NextRequest) {
       };
     });
 
+    accounts.sort((a, b) =>
+      a.customerName.localeCompare(b.customerName, 'es-PY', { sensitivity: 'base' })
+    );
+
     return NextResponse.json(
       createSuccessResponse({
         accounts,

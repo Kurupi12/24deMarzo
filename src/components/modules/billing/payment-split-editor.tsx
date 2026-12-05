@@ -25,7 +25,8 @@ export function createDefaultPaymentSplits(): PaymentSplitDraft[] {
 
 export function validateAndNormalizeSplits(
   splits: PaymentSplitDraft[],
-  expectedTotal: number
+  expectedTotal: number,
+  options?: { requireTransferReference?: boolean }
 ): { ok: true; items: PaymentSplitItem[]; derivedReference: string | null } | { ok: false; title: string; message: string } {
   const active = splits
     .map((s) => ({
@@ -64,6 +65,17 @@ export function validateAndNormalizeSplits(
     };
   }
 
+  if (
+    options?.requireTransferReference &&
+    active.some((s) => s.method === 'TRANSFERENCIA_BANCARIA' && !s.reference)
+  ) {
+    return {
+      ok: false,
+      title: 'N° de Comprobante SIPAP Requerido',
+      message: 'Para el tramo por Transferencia SIPAP debés cargar el N° de comprobante antes de confirmar.',
+    };
+  }
+
   const refItem =
     active.find((s) => s.method === 'TRANSFERENCIA_BANCARIA' && s.reference) ||
     active.find((s) => s.reference);
@@ -80,6 +92,7 @@ interface PaymentSplitEditorProps {
   splits: PaymentSplitDraft[];
   onChange: (next: PaymentSplitDraft[]) => void;
   maxRows?: number;
+  requireTransferReference?: boolean;
 }
 
 export function PaymentSplitEditor({
@@ -87,6 +100,7 @@ export function PaymentSplitEditor({
   splits,
   onChange,
   maxRows = 4,
+  requireTransferReference = false,
 }: PaymentSplitEditorProps) {
   const assignedTotal = splits.reduce((sum, s) => sum + Math.max(0, Math.round(Number(s.amount) || 0)), 0);
   const remaining = Math.round(totalAmount) - assignedTotal;
@@ -240,10 +254,18 @@ export function PaymentSplitEditor({
                     isCheque
                       ? 'N° de Cheque / Banco Emisor * (Obligatorio)'
                       : row.method === 'TRANSFERENCIA_BANCARIA'
-                      ? 'N° Comprobante SIPAP (opcional si transfiere al recibir)'
+                      ? requireTransferReference
+                        ? 'N° Comprobante SIPAP * (Obligatorio)'
+                        : 'N° Comprobante SIPAP (opcional si transfiere al recibir)'
                       : 'N° Autorización / Comprobante (opcional)'
                   }
-                  className="w-full bg-card border border-card-border rounded px-2 py-1 text-[10.5px] font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-indigo-400"
+                  className={`w-full bg-card border rounded px-2 py-1 text-[10.5px] font-mono text-foreground placeholder:text-muted-foreground focus:outline-none focus:border-indigo-400 ${
+                    requireTransferReference &&
+                    row.method === 'TRANSFERENCIA_BANCARIA' &&
+                    !row.reference.trim()
+                      ? 'border-blue-500/60'
+                      : 'border-card-border'
+                  }`}
                 />
               )}
             </div>

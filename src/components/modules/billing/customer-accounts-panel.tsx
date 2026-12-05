@@ -28,6 +28,7 @@ import {
   ChevronDown,
   ChevronUp,
   History,
+  Pencil,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { useAuth } from '@/lib/auth/auth-context';
@@ -114,6 +115,12 @@ export function CustomerAccountsPanel({
   const [paymentNotes, setPaymentNotes] = useState('');
   const [submittingPayment, setSubmittingPayment] = useState(false);
   const submittingPaymentRef = useRef(false);
+  const detailRequestSeqRef = useRef(0);
+
+  // Modal: Completar / Editar N° Comprobante de un recibo en Libreta
+  const [paymentToEditRef, setPaymentToEditRef] = useState<any | null>(null);
+  const [editPaymentRefValue, setEditPaymentRefValue] = useState('');
+  const [savingPaymentRef, setSavingPaymentRef] = useState(false);
 
   // Modal: Facturar Fin de Mes / Saldar con Factura (SIFEN)
   const [showInvoiceMonthModal, setShowInvoiceMonthModal] = useState(false);
@@ -271,19 +278,68 @@ export function CustomerAccountsPanel({
   };
 
   const fetchDetail = async (ruc: string) => {
+    const reqSeq = ++detailRequestSeqRef.current;
     setSelectedRuc(ruc);
+    if (selectedDetail?.customer?.ruc !== ruc) {
+      setSelectedDetail(null);
+    }
     setShowSettledHistory(accountFilter === 'settled');
     setLoadingDetail(true);
     try {
       const res = await fetch(`/api/v1/billing/customer-accounts?ruc=${encodeURIComponent(ruc)}`);
       const json = await res.json();
+      if (detailRequestSeqRef.current !== reqSeq) return;
       if (json.success) {
         setSelectedDetail(json.data);
+      } else {
+        setSelectedDetail(null);
       }
     } catch {
-      // Ignorar
+      if (detailRequestSeqRef.current === reqSeq) {
+        setSelectedDetail(null);
+      }
     } finally {
-      setLoadingDetail(false);
+      if (detailRequestSeqRef.current === reqSeq) {
+        setLoadingDetail(false);
+      }
+    }
+  };
+
+  const handleSaveEditedPaymentRef = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!paymentToEditRef || savingPaymentRef) return;
+    const cleanRef = editPaymentRefValue.trim();
+    if (!cleanRef) {
+      customAlert({
+        title: 'N° de Comprobante Requerido',
+        message: 'Ingresá el N° de comprobante SIPAP o referencia para guardar.',
+        variant: 'warning',
+      });
+      return;
+    }
+
+    setSavingPaymentRef(true);
+    try {
+      const res = await fetch(`/api/v1/billing/customer-accounts/payment/${paymentToEditRef.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paymentReference: cleanRef }),
+      });
+      const json = await res.json();
+      if (res.ok && json.success) {
+        const targetRuc = paymentToEditRef.customerRuc || selectedRuc;
+        setPaymentToEditRef(null);
+        setEditPaymentRefValue('');
+        if (targetRuc) await fetchDetail(targetRuc);
+      } else {
+        customAlert({
+          title: 'Error al Guardar Comprobante',
+          message: json.error?.message || 'No se pudo actualizar el número de comprobante.',
+          variant: 'danger',
+        });
+      }
+    } finally {
+      setSavingPaymentRef(false);
     }
   };
 
@@ -373,7 +429,9 @@ export function CustomerAccountsPanel({
 
     let splitPayload: any = undefined;
     if (paymentMethod === 'MIXTO') {
-      const check = validateAndNormalizeSplits(paymentSplits, expectedTotal);
+      const check = validateAndNormalizeSplits(paymentSplits, expectedTotal, {
+        requireTransferReference: true,
+      });
       if (!check.ok) {
         customAlert({
           title: check.title,
@@ -383,6 +441,20 @@ export function CustomerAccountsPanel({
         return;
       }
       splitPayload = check.items;
+    } else if (paymentMethod === 'TRANSFERENCIA_BANCARIA' && !paymentReference.trim()) {
+      customAlert({
+        title: 'N° de Comprobante SIPAP Requerido',
+        message: 'Para registrar un cobro por Transferencia SIPAP en Libreta debés ingresar el N° de comprobante antes de confirmar.',
+        variant: 'warning',
+      });
+      return;
+    } else if (paymentMethod === 'CHEQUE' && !paymentReference.trim()) {
+      customAlert({
+        title: 'N° de Cheque Requerido',
+        message: 'Para registrar un cobro con Cheque al Día debés ingresar el N° de cheque o banco emisor.',
+        variant: 'warning',
+      });
+      return;
     }
 
     submittingPaymentRef.current = true;
@@ -405,8 +477,9 @@ export function CustomerAccountsPanel({
       if (data.success) {
         const remainingAfter = Math.max(0, (paymentCustomer.currentBalance || 0) - Number(paymentAmount));
         const createdPayment: LibretaPaymentReceiptItem | undefined = data.data;
-        const prevCustomerAddress = selectedDetail?.customer?.address || null;
-        const prevCustomerPhone = selectedDetail?.customer?.phone || null;
+        const isSameCustomerDetail = selectedDetail?.customer?.ruc === paymentCustomer.ruc;
+        const prevCustomerAddress = isSameCustomerDetail ? selectedDetail?.customer?.address || null : null;
+        const prevCustomerPhone = isSameCustomerDetail ? selectedDetail?.customer?.phone || null : null;
 
         setShowPaymentModal(false);
         await fetchAccounts();
@@ -860,7 +933,7 @@ export function CustomerAccountsPanel({
               id="printable-account-statement"
               className="lg:col-span-7 bg-card border border-card-border rounded-lg p-4 space-y-4"
             >
-              {loadingDetail ? (
+              {loadingDetail || selectedDetail?.customer?.ruc !== selectedRuc ? (
                 <div className="p-8 text-center text-xs text-muted-foreground font-mono">
                   Cargando extracto del cliente...
                 </div>
@@ -1233,6 +1306,29 @@ export function CustomerAccountsPanel({
                                                 <Printer className="w-3 h-3" />
                                                 <span>Recibo / PDF</span>
                                               </button>
+                                              {(pay.paymentMethod === 'TRANSFERENCIA_BANCARIA' ||
+                                                pay.paymentMethod === 'CHEQUE') && (
+                                                <button
+                                                  type="button"
+                                                  onClick={() => {
+                                                    setPaymentToEditRef(pay);
+                                                    setEditPaymentRefValue(pay.paymentReference || '');
+                                                  }}
+                                                  className={`inline-flex items-center gap-1 px-2 py-1 rounded border text-[10px] font-semibold transition-colors ${
+                                                    !pay.paymentReference
+                                                      ? 'bg-amber-500/20 border-amber-500/50 text-amber-300 hover:bg-amber-500/35'
+                                                      : 'bg-[#0d121c] border-card-border hover:border-sky-400 text-sky-300'
+                                                  }`}
+                                                  title={
+                                                    !pay.paymentReference
+                                                      ? 'Falta N° de comprobante — clic para completar'
+                                                      : 'Editar N° de comprobante / referencia'
+                                                  }
+                                                >
+                                                  <Pencil className="w-3 h-3" />
+                                                  <span>{!pay.paymentReference ? 'Cargar Ref.' : 'Ref.'}</span>
+                                                </button>
+                                              )}
                                               {isAdmin && (
                                                 <button
                                                   type="button"
@@ -1288,17 +1384,28 @@ export function CustomerAccountsPanel({
               </button>
             </div>
 
-            <form onSubmit={handleSavePayment} className="flex flex-col flex-1 min-h-0 text-xs font-sans">
+            <form
+              onSubmit={handleSavePayment}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+                  e.preventDefault();
+                }
+              }}
+              className="flex flex-col flex-1 min-h-0 text-xs font-sans"
+            >
               <div className="p-4 space-y-3.5 overflow-y-auto overscroll-contain flex-1 min-h-0">
-                <div className="p-2.5 rounded-lg bg-[#0d121c] border border-card-border font-mono text-[11px] flex items-center justify-between gap-2">
+                <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/30 font-mono text-[11px] flex items-center justify-between gap-2">
                   <div>
-                    <div className="text-muted-foreground">Cliente: <strong className="text-foreground">{paymentCustomer.name}</strong></div>
+                    <div className="text-[9.5px] uppercase tracking-wider text-emerald-300 font-bold">
+                      Cobrando a Cliente:
+                    </div>
+                    <div className="text-sm font-bold text-foreground">{paymentCustomer.name}</div>
                     <div className="text-muted-foreground text-[10px]">RUC: {paymentCustomer.ruc}</div>
                   </div>
                   {(paymentCustomer.currentBalance || 0) > 0 && (
-                    <div className="text-right">
+                    <div className="text-right shrink-0">
                       <span className="text-[9px] text-muted-foreground block">Saldo Total</span>
-                      <strong className="text-amber-400">{formatCurrencyPYG(paymentCustomer.currentBalance || 0)}</strong>
+                      <strong className="text-amber-400 text-xs">{formatCurrencyPYG(paymentCustomer.currentBalance || 0)}</strong>
                     </div>
                   )}
                 </div>
@@ -1357,14 +1464,28 @@ export function CustomerAccountsPanel({
                   {paymentMethod !== 'MIXTO' && (
                     <div>
                       <label className="block text-[11px] font-mono text-muted-foreground mb-1">
-                        N° Comprobante / Ref.
+                        N° Comprobante / Ref.{' '}
+                        {(paymentMethod === 'TRANSFERENCIA_BANCARIA' || paymentMethod === 'CHEQUE') && (
+                          <span className="text-amber-400 font-bold">*</span>
+                        )}
                       </label>
                       <input
                         type="text"
                         value={paymentReference}
                         onChange={(e) => setPaymentReference(e.target.value)}
-                        placeholder={paymentMethod === 'TRANSFERENCIA_BANCARIA' ? 'Obligatorio SIPAP' : 'Opcional'}
-                        className="w-full bg-[#0d121c] border border-card-border rounded-md px-2 py-1.5 text-foreground font-mono"
+                        placeholder={
+                          paymentMethod === 'TRANSFERENCIA_BANCARIA'
+                            ? 'Obligatorio SIPAP'
+                            : paymentMethod === 'CHEQUE'
+                            ? 'Obligatorio N° Cheque'
+                            : 'Opcional'
+                        }
+                        className={`w-full bg-[#0d121c] border rounded-md px-2 py-1.5 text-foreground font-mono focus:outline-none focus:border-primary ${
+                          (paymentMethod === 'TRANSFERENCIA_BANCARIA' || paymentMethod === 'CHEQUE') &&
+                          !paymentReference.trim()
+                            ? 'border-blue-500/60'
+                            : 'border-card-border'
+                        }`}
                       />
                     </div>
                   )}
@@ -1375,6 +1496,7 @@ export function CustomerAccountsPanel({
                     totalAmount={Number(paymentAmount) || 0}
                     splits={paymentSplits}
                     onChange={setPaymentSplits}
+                    requireTransferReference
                   />
                 )}
 
@@ -1440,7 +1562,15 @@ export function CustomerAccountsPanel({
               </button>
             </div>
 
-            <form onSubmit={handleSaveInvoiceMonth} className="p-5 space-y-4 text-xs font-sans">
+            <form
+              onSubmit={handleSaveInvoiceMonth}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && (e.target as HTMLElement).tagName === 'INPUT') {
+                  e.preventDefault();
+                }
+              }}
+              className="p-5 space-y-4 text-xs font-sans"
+            >
               <div className="p-3 rounded-lg bg-[#0d121c] border border-card-border font-mono text-[11px] space-y-0.5">
                 <div className="text-muted-foreground">Cliente Receptor: <strong className="text-foreground">{invoiceCustomer.name}</strong></div>
                 <div className="text-muted-foreground text-[10px]">RUC: {invoiceCustomer.ruc}</div>
@@ -1646,6 +1776,74 @@ export function CustomerAccountsPanel({
         </div>
       )}
 
+      {/* Modal: Cargar o Editar N° de Comprobante de un Recibo ya Emitido */}
+      {paymentToEditRef && (
+        <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="w-full max-w-md bg-card border border-card-border rounded-xl shadow-2xl overflow-hidden text-xs">
+            <div className="px-4 py-3 bg-[#0b0e14] border-b border-card-border flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Pencil className="w-4 h-4 text-amber-400" />
+                <h3 className="text-sm font-semibold text-foreground">
+                  Comprobante de Pago &bull; {paymentToEditRef.receiptNumber}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPaymentToEditRef(null)}
+                className="text-muted-foreground hover:text-foreground"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveEditedPaymentRef} className="p-4 space-y-3">
+              <div className="p-2.5 rounded-lg bg-[#0d121c] border border-card-border font-mono text-[11px] space-y-0.5">
+                <div className="text-foreground font-bold">{paymentToEditRef.customerName}</div>
+                <div className="text-muted-foreground">
+                  {paymentToEditRef.paymentMethod?.replace(/_/g, ' ')} &bull;{' '}
+                  <strong className="text-emerald-400">
+                    {formatCurrencyPYG(Number(paymentToEditRef.amount || 0))}
+                  </strong>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                  N° de Comprobante / Referencia *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  value={editPaymentRefValue}
+                  onChange={(e) => setEditPaymentRefValue(e.target.value)}
+                  placeholder="Ej: 1234567 / Banco SIPAP"
+                  className="w-full bg-[#0d121c] border border-blue-500/50 rounded-md px-3 py-2 text-foreground font-mono text-xs focus:outline-none focus:border-primary"
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-card-border">
+                <button
+                  type="button"
+                  onClick={() => setPaymentToEditRef(null)}
+                  className="px-3 py-1.5 rounded-md border border-card-border text-muted-foreground hover:bg-muted/20"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="submit"
+                  disabled={savingPaymentRef}
+                  className="px-4 py-1.5 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white font-semibold flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{savingPaymentRef ? 'Guardando...' : 'Guardar Comprobante'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
       {/* Modal: Recibo de Dinero A4 (Descargar PDF / WhatsApp / Imprimir) */}
       <PaymentReceiptModal
         payment={receiptModalState?.payment || null}
@@ -1658,7 +1856,7 @@ export function CustomerAccountsPanel({
       />
 
       {/* Plantilla A4 fuera de pantalla para generar el Extracto Preliminar PDF por Obra y Fecha */}
-      {selectedDetail && (
+      {selectedDetail && selectedDetail.customer?.ruc === selectedRuc && (
         <div className="fixed -left-[9999px] top-0 pointer-events-none" aria-hidden="true">
           <AccountStatementA4 detail={selectedDetail} />
         </div>

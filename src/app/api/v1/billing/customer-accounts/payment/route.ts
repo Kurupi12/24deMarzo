@@ -64,6 +64,32 @@ export async function POST(req: NextRequest) {
           { status: 422 }
         );
       }
+
+      if (splitItems.some((s) => s.method === 'TRANSFERENCIA_BANCARIA' && !s.reference)) {
+        return NextResponse.json(
+          createErrorResponse(
+            'Para el tramo con transferencia SIPAP en Libreta debés cargar el N° de comprobante.',
+            'TRANSFER_REFERENCE_REQUIRED'
+          ),
+          { status: 422 }
+        );
+      }
+    } else if (paymentMethod === 'TRANSFERENCIA_BANCARIA' && !String(paymentReference || '').trim()) {
+      return NextResponse.json(
+        createErrorResponse(
+          'Para registrar un cobro por Transferencia SIPAP en Libreta debés ingresar el N° de comprobante.',
+          'TRANSFER_REFERENCE_REQUIRED'
+        ),
+        { status: 422 }
+      );
+    } else if (paymentMethod === 'CHEQUE' && !String(paymentReference || '').trim()) {
+      return NextResponse.json(
+        createErrorResponse(
+          'Para registrar un cobro con Cheque al Día debés ingresar el N° de cheque o banco emisor.',
+          'CHEQUE_REFERENCE_REQUIRED'
+        ),
+        { status: 422 }
+      );
     }
 
     const numAmount = isMixed

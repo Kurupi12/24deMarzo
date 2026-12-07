@@ -21,12 +21,30 @@ import {
   Loader2,
   X,
   Layers,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { downloadElementAsPdf } from '@/shared/utils/pdf-export';
 import { DateInputPY } from '@/components/common/date-input-py';
+import { useAuth } from '@/lib/auth/auth-context';
+
+function getAsuncionYyyyMmDd(offsetDays = 0): string {
+  const target = new Date(Date.now() + offsetDays * 24 * 60 * 60 * 1000);
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Asuncion',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(target);
+}
+
+function formatPyDateLabel(yyyyMmDd: string): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(yyyyMmDd);
+  return m ? `${m[3]}/${m[2]}/${m[1]}` : yyyyMmDd;
+}
 
 function normalizeSearch(value: string | number | null | undefined): string {
   return String(value ?? '')
@@ -35,10 +53,17 @@ function normalizeSearch(value: string | number | null | undefined): string {
     .replace(/[\u0300-\u036f]/g, '');
 }
 
-type ReportTab = 'sales_by_project' | 'deliveries_by_driver' | 'kardex_valuation' | 'price_list';
+type ReportTab =
+  | 'sales_by_project'
+  | 'deliveries_by_driver'
+  | 'kardex_valuation'
+  | 'price_list'
+  | 'profit_by_date';
 type SalesSegment = 'all' | 'materials' | 'containers';
 
 export function ReportsView() {
+  const { user } = useAuth();
+  const canViewProfit = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
   const [activeTab, setActiveTab] = useState<ReportTab>('sales_by_project');
   const [segment, setSegment] = useState<SalesSegment>('all');
   const [data, setData] = useState<any>(null);
@@ -83,8 +108,35 @@ export function ReportsView() {
   };
 
   useEffect(() => {
+    if (activeTab === 'profit_by_date' && !canViewProfit) {
+      setActiveTab('sales_by_project');
+      return;
+    }
     fetchReport();
-  }, [activeTab, startDate, endDate, segment]);
+  }, [activeTab, startDate, endDate, segment, canViewProfit]);
+
+  const applyDatePreset = (preset: 'today' | 'yesterday' | 'last7' | 'month' | 'clear') => {
+    if (preset === 'clear') {
+      setStartDate('');
+      setEndDate('');
+      return;
+    }
+    const today = getAsuncionYyyyMmDd(0);
+    if (preset === 'today') {
+      setStartDate(today);
+      setEndDate(today);
+    } else if (preset === 'yesterday') {
+      const y = getAsuncionYyyyMmDd(-1);
+      setStartDate(y);
+      setEndDate(y);
+    } else if (preset === 'last7') {
+      setStartDate(getAsuncionYyyyMmDd(-6));
+      setEndDate(today);
+    } else if (preset === 'month') {
+      setStartDate(`${today.slice(0, 8)}01`);
+      setEndDate(today);
+    }
+  };
 
   // Filtrado en vivo sobre la tabla actual (sin tildes ni mayúsculas, por cliente, RUC, obra, chofer, factura o producto/SKU)
   const filteredData = useMemo(() => {
@@ -245,6 +297,68 @@ export function ReportsView() {
       };
     }
 
+    if (activeTab === 'profit_by_date') {
+      const sales = (data.sales || []).filter((s: any) => {
+        const metaMatch =
+          normalizeSearch(s.customerName).includes(term) ||
+          normalizeSearch(s.customerRuc).includes(term) ||
+          normalizeSearch(s.saleNumber).includes(term) ||
+          normalizeSearch(s.invoiceNumber).includes(term);
+        const itemMatch = (s.items || []).some(
+          (it: any) =>
+            normalizeSearch(it.name).includes(term) ||
+            normalizeSearch(it.sku).includes(term)
+        );
+        return metaMatch || itemMatch;
+      });
+
+      const dayMap = new Map<
+        string,
+        { date: string; salesCount: number; revenue: number; cost: number; profit: number }
+      >();
+      let totalRevenue = 0;
+      let totalCost = 0;
+
+      for (const s of sales) {
+        totalRevenue += Number(s.revenue || 0);
+        totalCost += Number(s.cost || 0);
+        const dayEntry = dayMap.get(s.dateKey) || {
+          date: s.dateKey,
+          salesCount: 0,
+          revenue: 0,
+          cost: 0,
+          profit: 0,
+        };
+        dayEntry.salesCount += 1;
+        dayEntry.revenue += Number(s.revenue || 0);
+        dayEntry.cost += Number(s.cost || 0);
+        dayEntry.profit += Number(s.profit || 0);
+        dayMap.set(s.dateKey, dayEntry);
+      }
+
+      const days = Array.from(dayMap.values())
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .map((d) => ({
+          ...d,
+          marginPercent: d.revenue > 0 ? Math.round((d.profit / d.revenue) * 1000) / 10 : 0,
+        }));
+
+      const totalProfit = totalRevenue - totalCost;
+      const marginPercent =
+        totalRevenue > 0 ? Math.round((totalProfit / totalRevenue) * 1000) / 10 : 0;
+
+      return {
+        ...data,
+        totalSales: sales.length,
+        totalRevenue,
+        totalCost,
+        totalProfit,
+        marginPercent,
+        days,
+        sales,
+      };
+    }
+
     return data;
   }, [data, activeTab, searchTerm]);
 
@@ -288,6 +402,11 @@ export function ReportsView() {
       csvContent += 'SKU;Codigo Barras;Nombre Producto;Unidad;Tasa IVA;Precio Venta (Gs);Costo (Gs);Stock Disponible\n';
       source.products?.forEach((p: any) => {
         csvContent += `"${p.sku}";"${p.barcode}";"${p.name}";"${p.unitOfMeasure}";"${p.vatRate}";${p.salePrice};${p.costPrice};${p.currentStock}\n`;
+      });
+    } else if (activeTab === 'profit_by_date') {
+      csvContent += 'Fecha;Nro Venta;Factura;Cliente;RUC;Condicion;Total Venta (Gs);Costo (Gs);Utilidad (Gs);Margen %\n';
+      source.sales?.forEach((s: any) => {
+        csvContent += `"${format(new Date(s.createdAt), 'dd/MM/yyyy HH:mm')}";"${s.saleNumber}";"${s.invoiceNumber}";"${s.customerName}";"${s.customerRuc}";"${s.paymentCondition}";${s.revenue};${s.cost};${s.profit};${s.marginPercent}%\n`;
       });
     }
 
@@ -345,7 +464,11 @@ export function ReportsView() {
       </div>
 
       {/* Selector de Pestañas de Reportes */}
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-2 bg-card p-1.5 rounded-xl border border-card-border">
+      <div
+        className={`grid grid-cols-2 ${
+          canViewProfit ? 'md:grid-cols-5' : 'md:grid-cols-4'
+        } gap-2 bg-card p-1.5 rounded-xl border border-card-border`}
+      >
         <button
           type="button"
           onClick={() => setActiveTab('sales_by_project')}
@@ -397,6 +520,28 @@ export function ReportsView() {
           <FileSpreadsheet className="w-4 h-4" />
           <span>Lista Oficial de Precios</span>
         </button>
+
+        {canViewProfit && (
+          <button
+            type="button"
+            onClick={() => {
+              if (!startDate && !endDate) {
+                const today = getAsuncionYyyyMmDd(0);
+                setStartDate(today);
+                setEndDate(today);
+              }
+              setActiveTab('profit_by_date');
+            }}
+            className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-lg text-xs font-semibold transition-all ${
+              activeTab === 'profit_by_date'
+                ? 'bg-emerald-600 text-white shadow-md'
+                : 'text-emerald-400 hover:bg-emerald-500/10'
+            }`}
+          >
+            <TrendingUp className="w-4 h-4" />
+            <span>Ventas & Utilidad</span>
+          </button>
+        )}
       </div>
 
       {/* Barra de Filtros */}
@@ -443,6 +588,51 @@ export function ReportsView() {
             </button>
           )}
         </div>
+
+        {(activeTab === 'sales_by_project' ||
+          activeTab === 'deliveries_by_driver' ||
+          activeTab === 'profit_by_date') && (
+          <div className="flex flex-wrap items-center gap-1 bg-[#0d121c] p-1 rounded-lg border border-card-border text-[11px] font-mono">
+            <button
+              type="button"
+              onClick={() => applyDatePreset('today')}
+              className="px-2 py-1 rounded hover:bg-primary/20 text-sky-300 transition-colors"
+            >
+              Hoy
+            </button>
+            <button
+              type="button"
+              onClick={() => applyDatePreset('yesterday')}
+              className="px-2 py-1 rounded hover:bg-primary/20 text-muted-foreground hover:text-foreground transition-colors"
+            >
+              Ayer
+            </button>
+            <button
+              type="button"
+              onClick={() => applyDatePreset('last7')}
+              className="px-2 py-1 rounded hover:bg-primary/20 text-muted-foreground hover:text-foreground transition-colors"
+            >
+              7 días
+            </button>
+            <button
+              type="button"
+              onClick={() => applyDatePreset('month')}
+              className="px-2 py-1 rounded hover:bg-primary/20 text-muted-foreground hover:text-foreground transition-colors"
+            >
+              Este mes
+            </button>
+            {(startDate || endDate) && (
+              <button
+                type="button"
+                onClick={() => applyDatePreset('clear')}
+                className="px-2 py-1 rounded hover:bg-red-500/20 text-red-400 transition-colors"
+                title="Quitar filtro de fechas"
+              >
+                Limpiar
+              </button>
+            )}
+          </div>
+        )}
 
         {activeTab === 'sales_by_project' && (
           <div className="flex flex-wrap items-center gap-1.5 bg-[#0d121c] p-1 rounded-lg border border-card-border">
@@ -898,6 +1088,194 @@ export function ReportsView() {
                       ))}
                     </tbody>
                   </table>
+                </div>
+              </div>
+            )}
+
+            {/* REPORTE 5: VENTAS Y UTILIDAD POR FECHA (SOLO DIRECCIÓN) */}
+            {activeTab === 'profit_by_date' && canViewProfit && (
+              <div className="space-y-5 p-5">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-card-border">
+                  <div className="flex items-center gap-2 text-xs font-mono text-emerald-300">
+                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
+                    <span>
+                      Acceso exclusivo Dirección &bull; Período:{' '}
+                      <strong className="text-foreground">
+                        {formatPyDateLabel(filteredData.startDate || startDate)}
+                      </strong>{' '}
+                      al{' '}
+                      <strong className="text-foreground">
+                        {formatPyDateLabel(filteredData.endDate || endDate)}
+                      </strong>
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-mono text-muted-foreground">
+                    {filteredData.totalSales || 0} venta(s) contabilizada(s) (excluye reservas pendientes y facturas consolidadas)
+                  </span>
+                </div>
+
+                {/* 4 KPIs Principales */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+                  <div className="p-4 rounded-xl bg-[#0d121c] border border-card-border">
+                    <span className="text-[11px] font-mono uppercase text-muted-foreground block">
+                      Total Ventas (Período)
+                    </span>
+                    <p className="text-xl font-bold font-mono text-foreground mt-1">
+                      {formatCurrencyPYG(filteredData.totalRevenue || 0)}
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#0d121c] border border-card-border">
+                    <span className="text-[11px] font-mono uppercase text-muted-foreground block">
+                      Costo de Mercadería
+                    </span>
+                    <p className="text-xl font-bold font-mono text-amber-300 mt-1">
+                      {formatCurrencyPYG(filteredData.totalCost || 0)}
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                    <span className="text-[11px] font-mono uppercase text-emerald-300 font-bold block">
+                      Utilidad Bruta Estimada
+                    </span>
+                    <p className="text-2xl font-black font-mono text-emerald-400 mt-1">
+                      {formatCurrencyPYG(filteredData.totalProfit || 0)}
+                    </p>
+                  </div>
+                  <div className="p-4 rounded-xl bg-[#0d121c] border border-card-border">
+                    <span className="text-[11px] font-mono uppercase text-muted-foreground block">
+                      Margen Promedio
+                    </span>
+                    <p className="text-xl font-bold font-mono text-sky-400 mt-1">
+                      {filteredData.marginPercent ?? 0}%
+                    </p>
+                  </div>
+                </div>
+
+                {(filteredData.itemsWithoutCostCount || 0) > 0 && (
+                  <div className="p-3 rounded-lg bg-amber-500/10 border border-amber-500/30 text-xs font-mono text-amber-200 flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                    <span>
+                      Aviso: {filteredData.itemsWithoutCostCount} ítem(s) vendidos en este rango tienen precio de costo en Gs. 0 en Inventario. Cargales su costo en Inventario para que la utilidad no quede sobreestimada en esos artículos.
+                    </span>
+                  </div>
+                )}
+
+                {/* Tabla Comparativa Día por Día */}
+                <div className="space-y-2">
+                  <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
+                    <Calendar className="w-3.5 h-3.5 text-sky-400" />
+                    <span>Comparativo Día por Día</span>
+                  </h3>
+                  <div className="overflow-x-auto border border-card-border rounded-lg">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#0d121c] border-b border-card-border text-[11px] font-mono uppercase text-muted-foreground">
+                        <tr>
+                          <th className="py-2.5 px-3">Fecha</th>
+                          <th className="py-2.5 px-3 text-center">Ventas</th>
+                          <th className="py-2.5 px-3 text-right">Total Venta</th>
+                          <th className="py-2.5 px-3 text-right">Costo</th>
+                          <th className="py-2.5 px-3 text-right">Utilidad del Día</th>
+                          <th className="py-2.5 px-3 text-right">Margen</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-card-border font-mono">
+                        {!filteredData.days || filteredData.days.length === 0 ? (
+                          <tr>
+                            <td colSpan={6} className="py-6 text-center text-muted-foreground">
+                              No hay ventas registradas en este rango de fechas.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredData.days.map((d: any) => (
+                            <tr key={d.date} className="hover:bg-muted/20">
+                              <td className="py-2 px-3 font-bold text-foreground">
+                                {formatPyDateLabel(d.date)}
+                              </td>
+                              <td className="py-2 px-3 text-center text-muted-foreground">
+                                {d.salesCount}
+                              </td>
+                              <td className="py-2 px-3 text-right text-foreground font-semibold">
+                                {formatCurrencyPYG(d.revenue)}
+                              </td>
+                              <td className="py-2 px-3 text-right text-amber-300">
+                                {formatCurrencyPYG(d.cost)}
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-emerald-400">
+                                {formatCurrencyPYG(d.profit)}
+                              </td>
+                              <td className="py-2 px-3 text-right text-sky-400">
+                                {d.marginPercent}%
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Tabla Detalle Venta por Venta */}
+                <div className="space-y-2">
+                  <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
+                    <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
+                    <span>Detalle por Comprobante ({filteredData.sales?.length || 0})</span>
+                  </h3>
+                  <div className="overflow-x-auto border border-card-border rounded-lg">
+                    <table className="w-full text-left text-xs">
+                      <thead className="bg-[#0d121c] border-b border-card-border text-[11px] font-mono uppercase text-muted-foreground">
+                        <tr>
+                          <th className="py-2.5 px-3">Fecha / Hora</th>
+                          <th className="py-2.5 px-3">Comprobante</th>
+                          <th className="py-2.5 px-3">Cliente</th>
+                          <th className="py-2.5 px-3 text-right">Venta</th>
+                          <th className="py-2.5 px-3 text-right">Costo</th>
+                          <th className="py-2.5 px-3 text-right">Utilidad</th>
+                          <th className="py-2.5 px-3 text-right">Margen</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-card-border font-mono">
+                        {!filteredData.sales || filteredData.sales.length === 0 ? (
+                          <tr>
+                            <td colSpan={7} className="py-6 text-center text-muted-foreground">
+                              No se encontraron comprobantes en este período.
+                            </td>
+                          </tr>
+                        ) : (
+                          filteredData.sales.map((s: any) => (
+                            <tr key={s.id} className="hover:bg-muted/20">
+                              <td className="py-2 px-3 text-muted-foreground whitespace-nowrap">
+                                {format(new Date(s.createdAt), 'dd/MM/yyyy HH:mm')}
+                              </td>
+                              <td className="py-2 px-3">
+                                <span className="font-bold text-foreground block">{s.saleNumber}</span>
+                                <span className="text-[10px] text-muted-foreground">
+                                  {s.invoiceNumber !== '-' ? s.invoiceNumber : s.paymentCondition}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 font-sans">
+                                <span className="font-medium text-foreground block">{s.customerName}</span>
+                                <span className="text-[10px] text-muted-foreground font-mono">
+                                  {s.items?.length || 0} ítem(s)
+                                  {s.hasMissingCost ? ' • Sin costo en algún ítem' : ''}
+                                </span>
+                              </td>
+                              <td className="py-2 px-3 text-right font-semibold text-foreground">
+                                {formatCurrencyPYG(s.revenue)}
+                              </td>
+                              <td className="py-2 px-3 text-right text-amber-300">
+                                {formatCurrencyPYG(s.cost)}
+                              </td>
+                              <td className="py-2 px-3 text-right font-bold text-emerald-400">
+                                {formatCurrencyPYG(s.profit)}
+                              </td>
+                              <td className="py-2 px-3 text-right text-sky-400">
+                                {s.marginPercent}%
+                              </td>
+                            </tr>
+                          ))
+                        )}
+                      </tbody>
+                    </table>
+                  </div>
                 </div>
               </div>
             )}

@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { getSessionUser } from '@/lib/auth/session';
 import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-response';
 import { isContainerServiceSku } from '@/shared/constants/service-items';
 
 export const dynamic = 'force-dynamic';
+
+function getAsuncionDateKey(d: Date): string {
+  return new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Asuncion',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(d);
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -339,6 +349,154 @@ export async function GET(req: NextRequest) {
           reportType: 'price_list',
           totalProducts: list.length,
           products: list,
+        })
+      );
+    }
+
+    if (type === 'profit_by_date') {
+      // 5. Reporte confidencial de Dirección: Ventas, Costo y Utilidad por Fecha / Rango
+      const sessionUser = await getSessionUser();
+      const isAdmin = sessionUser?.role === 'SUPER_ADMIN' || sessionUser?.role === 'ADMIN';
+      if (!sessionUser || !isAdmin) {
+        return NextResponse.json(
+          createErrorResponse('Solo Dirección puede consultar el reporte de utilidades.', 'FORBIDDEN'),
+          { status: 403 }
+        );
+      }
+
+      const todayKey = getAsuncionDateKey(new Date());
+      const effectiveStart = startDateParam || todayKey;
+      const effectiveEnd = endDateParam || startDateParam || todayKey;
+
+      const profitDateFilter = {
+        gte: /^\d{4}-\d{2}-\d{2}$/.test(effectiveStart)
+          ? new Date(`${effectiveStart}T00:00:00.000-03:00`)
+          : new Date(effectiveStart),
+        lte: /^\d{4}-\d{2}-\d{2}$/.test(effectiveEnd)
+          ? new Date(`${effectiveEnd}T23:59:59.999-03:00`)
+          : new Date(effectiveEnd),
+      };
+
+      const sales = await prisma.sale.findMany({
+        where: {
+          status: 'COMPLETED',
+          createdAt: profitDateFilter,
+          NOT: {
+            deliveryNotes: {
+              startsWith: 'Facturación consolidada de Cuenta Corriente / Libreta',
+            },
+          },
+        },
+        include: {
+          invoice: { select: { invoiceNumber: true } },
+          items: {
+            include: {
+              product: { select: { sku: true, name: true, unitOfMeasure: true, costPrice: true } },
+            },
+          },
+        },
+        orderBy: { createdAt: 'desc' },
+      });
+
+      const dayMap = new Map<
+        string,
+        { date: string; salesCount: number; revenue: number; cost: number; profit: number }
+      >();
+
+      let totalRevenue = 0;
+      let totalCost = 0;
+      let itemsWithoutCostCount = 0;
+
+      const salesRows = sales.map((s) => {
+        const revenue = Number(s.grandTotal || 0);
+        let cost = 0;
+        let hasMissingCost = false;
+
+        const itemDetails = s.items.map((it) => {
+          const qty = Number(it.quantity || 0);
+          const unitCost = Number(it.product?.costPrice || 0);
+          const itemRevenue = Number(it.subtotal || 0);
+          const itemCost = Math.round(qty * unitCost);
+          if (unitCost <= 0 && itemRevenue > 0) {
+            hasMissingCost = true;
+            itemsWithoutCostCount += 1;
+          }
+          cost += itemCost;
+          return {
+            sku: it.product?.sku || '',
+            name: it.product?.name || 'Producto',
+            unitOfMeasure: it.product?.unitOfMeasure || '',
+            quantity: qty,
+            unitPrice: Number(it.unitPrice || 0),
+            unitCost,
+            subtotal: itemRevenue,
+            costSubtotal: itemCost,
+            profit: itemRevenue - itemCost,
+          };
+        });
+
+        const profit = revenue - cost;
+        const marginPercent = revenue > 0 ? Math.round((profit / revenue) * 1000) / 10 : 0;
+
+        totalRevenue += revenue;
+        totalCost += cost;
+
+        const dayKey = getAsuncionDateKey(new Date(s.createdAt));
+        const dayEntry = dayMap.get(dayKey) || {
+          date: dayKey,
+          salesCount: 0,
+          revenue: 0,
+          cost: 0,
+          profit: 0,
+        };
+        dayEntry.salesCount += 1;
+        dayEntry.revenue += revenue;
+        dayEntry.cost += cost;
+        dayEntry.profit += profit;
+        dayMap.set(dayKey, dayEntry);
+
+        return {
+          id: s.id,
+          saleNumber: s.saleNumber,
+          invoiceNumber: s.invoice?.invoiceNumber || '-',
+          createdAt: s.createdAt,
+          dateKey: dayKey,
+          customerName: s.customerName,
+          customerRuc: s.customerRuc,
+          paymentCondition: s.paymentCondition,
+          revenue,
+          cost,
+          profit,
+          marginPercent,
+          hasMissingCost,
+          items: itemDetails,
+        };
+      });
+
+      const days = Array.from(dayMap.values())
+        .sort((a, b) => b.date.localeCompare(a.date))
+        .map((d) => ({
+          ...d,
+          marginPercent: d.revenue > 0 ? Math.round((d.profit / d.revenue) * 1000) / 10 : 0,
+        }));
+
+      const totalProfit = totalRevenue - totalCost;
+      const marginPercent =
+        totalRevenue > 0 ? Math.round((totalProfit / totalRevenue) * 1000) / 10 : 0;
+
+      return NextResponse.json(
+        createSuccessResponse({
+          reportType: 'profit_by_date',
+          startDate: effectiveStart,
+          endDate: effectiveEnd,
+          totalSales: salesRows.length,
+          totalRevenue,
+          totalCost,
+          totalProfit,
+          marginPercent,
+          itemsWithoutCostCount,
+          days,
+          sales: salesRows,
         })
       );
     }

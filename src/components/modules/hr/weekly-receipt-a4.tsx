@@ -115,9 +115,9 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
           </div>
 
           <div className="text-right flex flex-col items-end min-w-[210px]">
-            <span className="text-[7.5px] font-mono font-bold tracking-widest px-2 py-0.5 border border-black uppercase bg-neutral-100">
+            <div className="inline-flex items-center justify-center text-center text-[7.5px] font-mono font-bold tracking-widest leading-none px-2.5 py-1.5 border border-black uppercase bg-neutral-100">
               ORIGINAL (CONTROL INTERNO)
-            </span>
+            </div>
             <div className="text-xs font-black uppercase tracking-wider text-black mt-1">
               RECIBO DE SALARIO SEMANAL
             </div>

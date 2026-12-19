@@ -91,9 +91,18 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
     const isOriginal = copyType === 'ORIGINAL';
 
     return (
-      <div className="relative border border-black p-3 bg-white text-black font-sans text-[10px] leading-tight flex flex-col justify-between h-[135mm] max-h-[135mm] box-border overflow-hidden">
+      <div className="relative border border-black py-3 pr-3 pl-6 bg-white text-black font-sans text-[10px] leading-snug flex flex-col justify-between h-[135mm] max-h-[135mm] box-border overflow-hidden">
         {/* Banda lateral para archivo */}
-        <div className="absolute -left-3 top-1/2 -translate-y-1/2 -rotate-90 text-[7px] font-mono tracking-widest text-neutral-500 uppercase select-none pointer-events-none">
+        <div
+          data-pdf-side-label
+          className="absolute text-[7px] font-mono tracking-widest text-neutral-500 uppercase select-none pointer-events-none whitespace-nowrap"
+          style={{
+            left: '9px',
+            top: '50%',
+            transform: 'translate(-50%, -50%) rotate(-90deg)',
+            transformOrigin: 'center center',
+          }}
+        >
           Original - Control Interno Administración Depósito
         </div>
 
@@ -115,7 +124,10 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
           </div>
 
           <div className="text-right flex flex-col items-end min-w-[210px]">
-            <div className="inline-flex items-center justify-center text-center text-[7.5px] font-mono font-bold tracking-widest leading-none px-2.5 py-1.5 border border-black uppercase bg-neutral-100">
+            <div
+              data-pdf-badge
+              className="inline-flex items-center justify-center text-center text-[7.5px] font-mono font-bold tracking-widest leading-normal px-2.5 py-1.5 border border-black uppercase bg-neutral-100"
+            >
               ORIGINAL (CONTROL INTERNO)
             </div>
             <div className="text-xs font-black uppercase tracking-wider text-black mt-1">
@@ -154,7 +166,7 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
         {/* ================= BLOQUE 3: CUADRO DE HABERES Y DESCUENTOS POR VALES ================= */}
         <div className="flex-1 py-1.5 flex flex-col justify-between">
           <div className="border border-black">
-            <div className="bg-neutral-100 border-b border-black grid grid-cols-12 text-[8px] font-bold font-mono py-1 px-2 uppercase">
+            <div data-pdf-row className="bg-neutral-100 border-b border-black grid grid-cols-12 text-[8px] font-bold font-mono py-1.5 px-2 leading-normal uppercase">
               <div className="col-span-6">Concepto / Detalle</div>
               <div className="col-span-2 text-center">Fecha Vale</div>
               <div className="col-span-2 text-right">Haberes (+)</div>
@@ -162,7 +174,7 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
             </div>
 
             {/* Fila: Salario Semanal Base */}
-            <div className="grid grid-cols-12 text-[8.5px] font-mono py-1 px-2 border-b border-neutral-300 items-center">
+            <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center">
               <div className="col-span-6 font-semibold">Salario Semanal Convenido</div>
               <div className="col-span-2 text-center text-neutral-500">—</div>
               <div className="col-span-2 text-right font-bold text-black">
@@ -187,7 +199,8 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
                 return (
                   <div
                     key={adv.id || idx}
-                    className="grid grid-cols-12 text-[8px] font-mono py-0.5 px-2 border-b border-neutral-200 items-center"
+                    data-pdf-row
+                    className="grid grid-cols-12 text-[8px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-200 items-center"
                   >
                     <div className="col-span-6 text-neutral-800">
                       &bull; Vale en Efectivo: <span className="font-sans italic">{adv.reason}</span>
@@ -209,7 +222,8 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
               settlement.loanDeductions.map((loan, idx) => (
                 <div
                   key={loan.installmentId || idx}
-                  className="grid grid-cols-12 text-[8px] font-mono py-0.5 px-2 border-b border-neutral-200 items-center bg-amber-50/40"
+                  data-pdf-row
+                  className="grid grid-cols-12 text-[8px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-200 items-center bg-amber-50/40"
                 >
                   <div className="col-span-6 text-neutral-800">
                     &bull; <strong>Préstamo {loan.loanNumber}:</strong> Cuota {loan.installmentNumber} de {loan.totalInstallments} (Saldo rest: {formatCurrencyPYG(loan.remainingBalance)})
@@ -227,7 +241,7 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
 
             {/* Fila: Refinanciación de Sobregiro a Cuotas en este período */}
             {settlement.hasFinancedOverdraft && settlement.financedOverdraftAmount && settlement.financedOverdraftAmount > 0 && (
-              <div className="grid grid-cols-12 text-[8px] font-mono py-0.5 px-2 border-b border-neutral-200 items-center bg-purple-50/50">
+              <div data-pdf-row className="grid grid-cols-12 text-[8px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-200 items-center bg-purple-50/50">
                 <div className="col-span-6 text-purple-900">
                   &bull; <strong>Refinanciación de Sobregiro a Cuotas:</strong>{' '}
                   {settlement.financedLoans && settlement.financedLoans.length > 0
@@ -258,7 +272,7 @@ export function WeeklyReceiptA4({ settlement, period }: WeeklyReceiptA4Props) {
             )}
 
             {/* Fila de Totales de Haberes y Vales / Deducciones */}
-            <div className="bg-neutral-50 grid grid-cols-12 text-[8.5px] font-mono font-bold py-1 px-2 border-t border-black">
+            <div data-pdf-row className="bg-neutral-50 grid grid-cols-12 text-[8.5px] font-mono font-bold py-1.5 px-2 leading-normal border-t border-black items-center">
               <div className="col-span-8 text-right uppercase">Subtotales / Total Deducciones:</div>
               <div className="col-span-2 text-right text-black">
                 {formatCurrencyPYG(settlement.weeklySalary + (settlement.hasFinancedOverdraft ? (settlement.financedOverdraftAmount || 0) : 0))}

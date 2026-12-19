@@ -114,10 +114,26 @@ export async function downloadElementAsPdf(
       const styleEl = clonedDoc.createElement('style');
       styleEl.textContent = `
         .no-print { display: none !important; }
+        /* Compensar el desplazamiento vertical hacia abajo de html2canvas v1.4.1 */
+        .pdf-export-root [data-pdf-badge] {
+          padding-top: 2px !important;
+          padding-bottom: 8px !important;
+          line-height: 1.35 !important;
+        }
+        .pdf-export-root [data-pdf-row] {
+          padding-top: 3px !important;
+          padding-bottom: 8px !important;
+          line-height: 1.4 !important;
+        }
+        .pdf-export-root [data-pdf-side-label] {
+          white-space: nowrap !important;
+          line-height: 1.2 !important;
+        }
         ${lightMode ? LIGHT_MODE_CSS : ''}
       `;
       clonedDoc.head.appendChild(styleEl);
 
+      clonedEl.classList.add('pdf-export-root');
       if (lightMode) {
         clonedEl.classList.add('pdf-light-surface');
       }

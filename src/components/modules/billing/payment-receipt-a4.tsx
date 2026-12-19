@@ -46,8 +46,17 @@ export function PaymentReceiptA4({
   const renderSingleCopy = (copyType: 'ORIGINAL' | 'DUPLICADO') => {
     const isOriginal = copyType === 'ORIGINAL';
     return (
-      <div className="relative border border-black p-4 bg-white text-black font-sans text-[10.5px] leading-snug flex flex-col justify-between h-[132mm] max-h-[132mm] box-border overflow-hidden">
-        <div className="absolute -left-4 top-1/2 -translate-y-1/2 -rotate-90 text-[7px] font-mono tracking-widest text-neutral-500 uppercase select-none pointer-events-none">
+      <div className="relative border border-black py-4 pr-4 pl-7 bg-white text-black font-sans text-[10.5px] leading-snug flex flex-col justify-between h-[132mm] max-h-[132mm] box-border overflow-hidden">
+        <div
+          data-pdf-side-label
+          className="absolute text-[7px] font-mono tracking-widest text-neutral-500 uppercase select-none pointer-events-none whitespace-nowrap"
+          style={{
+            left: '10px',
+            top: '50%',
+            transform: 'translate(-50%, -50%) rotate(-90deg)',
+            transformOrigin: 'center center',
+          }}
+        >
           {isOriginal ? 'Original - Cliente' : 'Duplicado - Control Caja'}
         </div>
 
@@ -66,9 +75,12 @@ export function PaymentReceiptA4({
           </div>
 
           <div className="text-right flex flex-col items-end min-w-[205px]">
-            <span className="text-[7.5px] font-mono font-bold tracking-widest px-2 py-0.5 border border-black uppercase bg-neutral-100">
+            <div
+              data-pdf-badge
+              className="inline-flex items-center justify-center text-center text-[7.5px] font-mono font-bold tracking-widest leading-normal px-2.5 py-1.5 border border-black uppercase bg-neutral-100"
+            >
               {isOriginal ? 'ORIGINAL (CLIENTE)' : 'DUPLICADO (DEPÓSITO)'}
-            </span>
+            </div>
             <div className="text-xs font-black uppercase tracking-wider text-black mt-1">
               RECIBO DE DINERO
             </div>
@@ -112,9 +124,12 @@ export function PaymentReceiptA4({
               <span className="font-bold uppercase text-[9.5px] text-neutral-700">
                 La suma de:
               </span>
-              <span className="text-base font-black font-mono text-black bg-neutral-100 px-2.5 py-0.5 border border-black">
+              <div
+                data-pdf-badge
+                className="inline-flex items-center justify-center text-base font-black font-mono leading-normal text-black bg-neutral-100 px-3 py-1 border border-black"
+              >
                 {formatCurrencyPYG(amountNum)}
-              </span>
+              </div>
             </div>
             <p className="text-[10px] font-semibold uppercase text-black pt-0.5">
               Son Guaraníes: {amountInWords}

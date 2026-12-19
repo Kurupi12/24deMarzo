@@ -93,8 +93,17 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
       />
 
       <div className="w-full h-[148.5mm] max-h-[148.5mm] box-border px-[8mm] pt-[6mm] pb-[4mm] flex flex-col justify-between relative">
-        <div className="relative border border-black p-3 bg-white text-black font-sans text-[10px] leading-tight flex flex-col justify-between h-[135mm] max-h-[135mm] box-border overflow-hidden">
-          <div className="absolute -left-3 top-1/2 -translate-y-1/2 -rotate-90 text-[7px] font-mono tracking-widest text-neutral-500 uppercase select-none pointer-events-none">
+        <div className="relative border border-black py-3 pr-3 pl-6 bg-white text-black font-sans text-[10px] leading-snug flex flex-col justify-between h-[135mm] max-h-[135mm] box-border overflow-hidden">
+          <div
+            data-pdf-side-label
+            className="absolute text-[7px] font-mono tracking-widest text-neutral-500 uppercase select-none pointer-events-none whitespace-nowrap"
+            style={{
+              left: '9px',
+              top: '50%',
+              transform: 'translate(-50%, -50%) rotate(-90deg)',
+              transformOrigin: 'center center',
+            }}
+          >
             Original - Comprobante Legal de Aguinaldo
           </div>
 
@@ -116,9 +125,12 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
             </div>
 
             <div className="text-right flex flex-col items-end min-w-[220px]">
-              <span className="text-[7.5px] font-mono font-bold tracking-widest px-2 py-0.5 border border-black uppercase bg-neutral-100">
+              <div
+                data-pdf-badge
+                className="inline-flex items-center justify-center text-center text-[7.5px] font-mono font-bold tracking-widest leading-normal px-2.5 py-1.5 border border-black uppercase bg-neutral-100"
+              >
                 {data.receiptNumber}
-              </span>
+              </div>
               <div className="text-xs font-black uppercase tracking-wider text-black mt-1">
                 RECIBO DE AGUINALDO LEGAL &bull; AÑO {data.year}
               </div>
@@ -157,13 +169,13 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
           {/* CUADRO DE LIQUIDACIÓN LEGAL DE AGUINALDO */}
           <div className="flex-1 py-1.5 flex flex-col justify-between">
             <div className="border border-black">
-              <div className="bg-neutral-100 border-b border-black grid grid-cols-12 text-[8px] font-bold font-mono py-1 px-2 uppercase">
+              <div data-pdf-row className="bg-neutral-100 border-b border-black grid grid-cols-12 text-[8px] font-bold font-mono py-1.5 px-2 leading-normal uppercase">
                 <div className="col-span-7">Concepto de Liquidación Anual ({data.year})</div>
                 <div className="col-span-2 text-center">Referencia</div>
                 <div className="col-span-3 text-right">Importe (Gs.)</div>
               </div>
 
-              <div className="grid grid-cols-12 text-[8.5px] font-mono py-1 px-2 border-b border-neutral-300 items-center">
+              <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center">
                 <div className="col-span-7 font-semibold">
                   Total de Remuneraciones Percibidas en el Período Trabajado
                 </div>
@@ -174,7 +186,7 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
               </div>
 
               {(data.absenceDays > 0 || data.absenceDeduction > 0) && (
-                <div className="grid grid-cols-12 text-[8.5px] font-mono py-1 px-2 border-b border-neutral-300 items-center">
+                <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center">
                   <div className="col-span-7 text-neutral-800">
                     Descuento por Ausencias no Computables en el Año
                   </div>
@@ -187,7 +199,7 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
                 </div>
               )}
 
-              <div className="grid grid-cols-12 text-[8.5px] font-mono py-1 px-2 border-b border-neutral-300 items-center bg-neutral-50">
+              <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center bg-neutral-50">
                 <div className="col-span-7 font-semibold">
                   Base Neta Computable (Total Percibido menos Ausencias)
                 </div>
@@ -197,7 +209,7 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
                 </div>
               </div>
 
-              <div className="grid grid-cols-12 text-[8.5px] font-mono py-1 px-2 border-b border-neutral-300 items-center">
+              <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center">
                 <div className="col-span-7 font-semibold">
                   Aguinaldo Legal Anual (1/12 Parte del Total Computable)
                 </div>
@@ -207,7 +219,7 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
                 </div>
               </div>
 
-              <div className="bg-neutral-50 grid grid-cols-12 text-[8px] font-mono py-1 px-2 items-center">
+              <div data-pdf-row className="bg-neutral-50 grid grid-cols-12 text-[8px] font-mono py-1.5 px-2 leading-normal items-center">
                 <div className="col-span-4 font-bold uppercase text-neutral-700">Forma de Pago:</div>
                 <div className="col-span-8 text-right font-semibold text-black">
                   {paymentMethodLabel}

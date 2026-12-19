@@ -39,9 +39,18 @@ export function ReservationReceiptA4({ sale }: ReservationReceiptA4Props) {
     const isOriginal = copyType === 'ORIGINAL';
 
     return (
-      <div className="relative border border-black p-3 bg-white text-black font-sans text-[10px] leading-tight flex flex-col justify-between h-[132mm] max-h-[132mm] box-border overflow-hidden">
+      <div className="relative border border-black py-3 pr-3 pl-6 bg-white text-black font-sans text-[10px] leading-snug flex flex-col justify-between h-[132mm] max-h-[132mm] box-border overflow-hidden">
         {/* Banda lateral */}
-        <div className="absolute -left-3 top-1/2 -translate-y-1/2 -rotate-90 text-[7px] font-mono tracking-widest text-neutral-500 uppercase select-none pointer-events-none">
+        <div
+          data-pdf-side-label
+          className="absolute text-[7px] font-mono tracking-widest text-neutral-500 uppercase select-none pointer-events-none whitespace-nowrap"
+          style={{
+            left: '9px',
+            top: '50%',
+            transform: 'translate(-50%, -50%) rotate(-90deg)',
+            transformOrigin: 'center center',
+          }}
+        >
           {isOriginal ? 'Original - Cliente (Reserva)' : 'Duplicado - Control Caja / Depósito'}
         </div>
 
@@ -60,9 +69,12 @@ export function ReservationReceiptA4({ sale }: ReservationReceiptA4Props) {
           </div>
 
           <div className="text-right flex flex-col items-end min-w-[210px]">
-            <span className="text-[7.5px] font-mono font-bold tracking-widest px-2 py-0.5 border border-black uppercase bg-neutral-100">
+            <div
+              data-pdf-badge
+              className="inline-flex items-center justify-center text-center text-[7.5px] font-mono font-bold tracking-widest leading-normal px-2.5 py-1.5 border border-black uppercase bg-neutral-100"
+            >
               {isOriginal ? 'ORIGINAL (CLIENTE)' : 'DUPLICADO (DEPÓSITO)'}
-            </span>
+            </div>
             <div className="text-xs font-black uppercase tracking-wider text-black mt-1">
               COMPROBANTE DE RESERVA & SEÑA
             </div>
@@ -113,7 +125,7 @@ export function ReservationReceiptA4({ sale }: ReservationReceiptA4Props) {
         {/* ================= BLOQUE 3: DETALLE DE MATERIALES RESERVADOS ================= */}
         <div className="flex-1 py-1.5 flex flex-col justify-between">
           <div className="border border-black">
-            <div className="bg-neutral-100 border-b border-black grid grid-cols-12 text-[8px] font-bold font-mono py-1 px-2 uppercase">
+            <div data-pdf-row className="bg-neutral-100 border-b border-black grid grid-cols-12 text-[8px] font-bold font-mono py-1.5 px-2 leading-normal uppercase">
               <div className="col-span-2">Cód. / SKU</div>
               <div className="col-span-6">Descripción del Material</div>
               <div className="col-span-2 text-center">Cantidad</div>
@@ -123,9 +135,9 @@ export function ReservationReceiptA4({ sale }: ReservationReceiptA4Props) {
             <div className="divide-y divide-neutral-200">
               {sale.items?.map((item: any, idx: number) => {
                 const isCompact = (sale.items?.length || 0) > 5;
-                const rowPadding = isCompact ? 'py-0.5 px-2 text-[7.5px]' : 'py-1 px-2 text-[8px]';
+                const rowPadding = isCompact ? 'py-1 px-2 text-[7.5px]' : 'py-1.5 px-2 text-[8px]';
                 return (
-                  <div key={idx} className={`grid grid-cols-12 font-mono items-center ${rowPadding}`}>
+                  <div key={idx} data-pdf-row className={`grid grid-cols-12 font-mono leading-normal items-center ${rowPadding}`}>
                     <div className="col-span-2 text-neutral-600 font-bold">{item.product?.sku || 'SKU'}</div>
                     <div className="col-span-6 font-semibold uppercase">{item.product?.name || 'Material'}</div>
                     <div className="col-span-2 text-center font-bold">

@@ -136,12 +136,23 @@ export async function POST(req: NextRequest) {
       firstSatDate = addDays(today, daysOffset);
     }
 
-    // Generar consecutivo de préstamo: PREST-0001
-    const totalCount = await prisma.employeeLoan.count();
-    const loanNumber = `PREST-${String(totalCount + 1).padStart(4, '0')}`;
-
     // Crear el préstamo y sus cuotas en una transacción
     const newLoan = await prisma.$transaction(async (tx) => {
+      // Generar consecutivo único de préstamo (PREST-0001) usando el máximo existente,
+      // evitando colisiones si se eliminaron préstamos anteriores.
+      const existingLoans = await tx.employeeLoan.findMany({
+        select: { loanNumber: true },
+      });
+      let maxNum = 0;
+      for (const item of existingLoans) {
+        const match = /^PREST-(\d+)$/i.exec(item.loanNumber);
+        if (match) {
+          const num = parseInt(match[1], 10);
+          if (num > maxNum) maxNum = num;
+        }
+      }
+      const loanNumber = `PREST-${String(maxNum + 1).padStart(4, '0')}`;
+
       const loan = await tx.employeeLoan.create({
         data: {
           loanNumber,
@@ -236,7 +247,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({
       success: true,
       data: newLoan,
-      message: `Préstamo ${loanNumber} registrado exitosamente (${totalInstallments} cuotas de Gs. ${instAmount.toLocaleString('es-PY')})`,
+      message: `Préstamo ${newLoan?.loanNumber ?? ''} registrado exitosamente (${totalInstallments} cuotas de Gs. ${instAmount.toLocaleString('es-PY')})`,
     });
   } catch (error: any) {
     console.error('Error al crear préstamo:', error);

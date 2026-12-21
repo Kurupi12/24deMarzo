@@ -175,16 +175,6 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
                 <div className="col-span-3 text-right">Importe (Gs.)</div>
               </div>
 
-              <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center">
-                <div className="col-span-7 font-semibold">
-                  Total de Remuneraciones Percibidas en el Período Trabajado
-                </div>
-                <div className="col-span-2 text-center text-neutral-600">Año {data.year}</div>
-                <div className="col-span-3 text-right font-bold text-black">
-                  {formatCurrencyPYG(data.annualEarned)}
-                </div>
-              </div>
-
               {(data.absenceDays > 0 || data.absenceDeduction > 0) && (
                 <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center">
                   <div className="col-span-7 text-neutral-800">
@@ -198,16 +188,6 @@ export function AguinaldoReceiptA4({ data }: { data: AguinaldoReceiptData }) {
                   </div>
                 </div>
               )}
-
-              <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center bg-neutral-50">
-                <div className="col-span-7 font-semibold">
-                  Base Neta Computable (Total Percibido menos Ausencias)
-                </div>
-                <div className="col-span-2 text-center text-neutral-600">Base &divide; 12</div>
-                <div className="col-span-3 text-right font-bold text-black">
-                  {formatCurrencyPYG(data.netEarned)}
-                </div>
-              </div>
 
               <div data-pdf-row className="grid grid-cols-12 text-[8.5px] font-mono py-1.5 px-2 leading-normal border-b border-neutral-300 items-center">
                 <div className="col-span-7 font-semibold">

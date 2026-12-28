@@ -95,16 +95,49 @@ export async function GET(req: NextRequest) {
           user: {
             select: { id: true, name: true, email: true },
           },
+          payments: {
+            orderBy: { paidAt: 'desc' },
+          },
         },
       }),
     ]);
 
     return NextResponse.json(
       createSuccessResponse(
-        items.map((p) => ({
-          ...p,
-          ...parsePurchaseAudit(p.notes),
-        })),
+        items.map((p) => {
+          const audit = parsePurchaseAudit(p.notes);
+          const isCredit =
+            p.paymentCondition === 'CREDITO' ||
+            p.paymentCondition === 'A_CUENTA' ||
+            Boolean(audit.creditLabel);
+          const daysMatch = audit.creditLabel ? /(\d+)/.exec(audit.creditLabel) : null;
+          const creditDays = daysMatch ? parseInt(daysMatch[1], 10) : isCredit ? 30 : 0;
+          const dueDate =
+            isCredit && creditDays > 0
+              ? new Date(new Date(p.purchaseDate).getTime() + creditDays * 24 * 60 * 60 * 1000)
+              : null;
+          const grandTotalNum = Math.round(Number(p.grandTotal || 0));
+          const totalPaid = (p.payments || []).reduce((s, pay) => s + Math.round(Number(pay.amount || 0)), 0);
+          const balanceDue = isCredit ? Math.max(0, grandTotalNum - totalPaid) : 0;
+          const paymentStatus: 'PAID' | 'PARTIAL' | 'PENDING' = !isCredit
+            ? 'PAID'
+            : balanceDue <= 0
+            ? 'PAID'
+            : totalPaid > 0
+            ? 'PARTIAL'
+            : 'PENDING';
+
+          return {
+            ...p,
+            ...audit,
+            isCredit,
+            creditDays,
+            dueDate,
+            totalPaid,
+            balanceDue,
+            paymentStatus,
+          };
+        }),
         {
           page,
           limit,

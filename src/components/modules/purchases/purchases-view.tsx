@@ -30,6 +30,7 @@ import {
   Ban,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatParaguayDate, formatParaguayDateTime } from '@/shared/utils/paraguay-time';
 import { format } from 'date-fns';
 import { es } from 'date-fns/locale';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
@@ -80,6 +81,10 @@ export function PurchasesView() {
   const [savingPurchase, setSavingPurchase] = useState(false);
   const savingPurchaseRef = useRef(false);
   const [cancellingPurchaseId, setCancellingPurchaseId] = useState<string | null>(null);
+  const [creditPayAmount, setCreditPayAmount] = useState('');
+  const [creditPayMethod, setCreditPayMethod] = useState('TRANSFERENCIA_BANCARIA');
+  const [creditPayRef, setCreditPayRef] = useState('');
+  const [savingCreditPayment, setSavingCreditPayment] = useState(false);
   const [showQuickProductModal, setShowQuickProductModal] = useState(false);
   const [quickProductInitialName, setQuickProductInitialName] = useState('');
 
@@ -696,6 +701,18 @@ export function PurchasesView() {
                           <td className="py-3 px-4 text-right font-mono">{p.items.length} SKUs</td>
                           <td className="py-3 px-4 text-right font-bold text-emerald-400 font-mono">
                             {formatCurrencyPYG(Number(p.grandTotal))}
+                            {p.isCredit && p.status !== 'CANCELLED' && (
+                              <div className="text-[9.5px] font-mono mt-0.5 space-y-0.5">
+                                {p.dueDate && (
+                                  <span className="block text-muted-foreground">
+                                    Venc.: {formatParaguayDate(p.dueDate)}
+                                  </span>
+                                )}
+                                <span className={p.balanceDue > 0 ? 'block text-amber-300' : 'block text-emerald-400'}>
+                                  {p.balanceDue > 0 ? `Saldo: ${formatCurrencyPYG(p.balanceDue)}` : 'Pagado'}
+                                </span>
+                              </div>
+                            )}
                           </td>
                           <td className="py-3 px-4 text-center">
                             <div className="inline-flex items-center gap-1.5">
@@ -1651,6 +1668,34 @@ export function PurchasesView() {
                 <p className="text-emerald-400 font-bold font-mono">
                   Total: {formatCurrencyPYG(Number(selectedPurchase.grandTotal))}
                 </p>
+                {selectedPurchase.isCredit && (
+                  <div className="mt-1.5 pt-1.5 border-t border-card-border text-[10.5px] font-mono space-y-0.5">
+                    {selectedPurchase.dueDate && (
+                      <p className="text-muted-foreground">
+                        Vencimiento:{' '}
+                        <strong className="text-foreground">
+                          {formatParaguayDate(selectedPurchase.dueDate)}
+                        </strong>
+                      </p>
+                    )}
+                    <p className="text-emerald-300">
+                      Pagado:{' '}
+                      <strong>{formatCurrencyPYG(Number(selectedPurchase.totalPaid || 0))}</strong>
+                    </p>
+                    <p className={Number(selectedPurchase.balanceDue || 0) > 0 ? 'text-amber-300' : 'text-emerald-400'}>
+                      Saldo pendiente:{' '}
+                      <strong>{formatCurrencyPYG(Number(selectedPurchase.balanceDue || 0))}</strong>
+                      {' • '}
+                      <span className="uppercase">
+                        {selectedPurchase.paymentStatus === 'PAID'
+                          ? 'PAGADO'
+                          : selectedPurchase.paymentStatus === 'PARTIAL'
+                          ? 'ABONO PARCIAL'
+                          : 'PENDIENTE'}
+                      </span>
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1685,6 +1730,129 @@ export function PurchasesView() {
                 <strong className="text-foreground">Notas de entrada:</strong>{' '}
                 {selectedPurchase.cleanNotes || selectedPurchase.notes}
               </p>
+            )}
+
+            {/* Seguimiento de Pagos para Compras a Crédito */}
+            {selectedPurchase.isCredit && selectedPurchase.status !== 'CANCELLED' && (
+              <div className="bg-[#0d121c] border border-card-border rounded-lg p-3 space-y-2.5 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] uppercase font-mono font-bold text-amber-300">
+                    Pagos Vinculados al Comprobante
+                  </span>
+                  <span className="text-[10px] font-mono text-muted-foreground">
+                    {(selectedPurchase.payments || []).length} pago(s)
+                  </span>
+                </div>
+
+                {(selectedPurchase.payments || []).length > 0 && (
+                  <div className="space-y-1 max-h-28 overflow-y-auto">
+                    {selectedPurchase.payments.map((pay: any) => (
+                      <div
+                        key={pay.id}
+                        className="flex items-center justify-between text-[10.5px] font-mono bg-card/70 px-2 py-1 rounded border border-card-border"
+                      >
+                        <div>
+                          <span className="text-foreground font-semibold">
+                            {String(pay.paymentMethod || '').replace(/_/g, ' ')}
+                          </span>
+                          {pay.paymentReference && (
+                            <span className="text-sky-400 ml-1.5">Ref: {pay.paymentReference}</span>
+                          )}
+                          <span className="block text-[9.5px] text-muted-foreground">
+                            {formatParaguayDateTime(pay.paidAt)} &bull; {pay.userName}
+                          </span>
+                        </div>
+                        <span className="font-bold text-emerald-400">
+                          {formatCurrencyPYG(Number(pay.amount))}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {Number(selectedPurchase.balanceDue || 0) > 0 && (
+                  <form
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      if (savingCreditPayment) return;
+                      const amt = Math.round(Number(creditPayAmount || selectedPurchase.balanceDue || 0));
+                      if (!Number.isFinite(amt) || amt <= 0) return;
+                      setSavingCreditPayment(true);
+                      try {
+                        const res = await fetch(`/api/v1/inventory/purchases/${selectedPurchase.id}/payments`, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({
+                            amount: amt,
+                            paymentMethod: creditPayMethod,
+                            paymentReference: creditPayRef.trim() || null,
+                          }),
+                        });
+                        const json = await res.json();
+                        if (res.ok && json.success) {
+                          setCreditPayAmount('');
+                          setCreditPayRef('');
+                          const refreshRes = await fetch(`/api/v1/inventory/purchases?limit=500&search=${encodeURIComponent(searchQuery)}`);
+                          const refreshJson = await refreshRes.json();
+                          if (refreshJson.success && Array.isArray(refreshJson.data)) {
+                            setPurchases(refreshJson.data);
+                            const updated = refreshJson.data.find((x: any) => x.id === selectedPurchase.id);
+                            if (updated) setSelectedPurchase(updated);
+                          }
+                          await customAlert({
+                            title: 'Pago Registrado',
+                            message: `Se registró el pago de ${formatCurrencyPYG(amt)} para ${selectedPurchase.purchaseNumber}.`,
+                            variant: 'success',
+                          });
+                        } else {
+                          await customAlert({
+                            title: 'No se pudo registrar el pago',
+                            message: json.error?.message || 'Error al registrar el pago de la compra.',
+                            variant: 'danger',
+                          });
+                        }
+                      } finally {
+                        setSavingCreditPayment(false);
+                      }
+                    }}
+                    className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-card-border"
+                  >
+                    <input
+                      type="number"
+                      min="1"
+                      max={Number(selectedPurchase.balanceDue || 0)}
+                      value={creditPayAmount}
+                      onChange={(e) => setCreditPayAmount(e.target.value)}
+                      placeholder={`Monto (saldo ${Number(selectedPurchase.balanceDue || 0)})`}
+                      className="sm:col-span-4 bg-card border border-card-border rounded px-2 py-1 text-[11px] font-mono text-foreground"
+                    />
+                    <select
+                      value={creditPayMethod}
+                      onChange={(e) => setCreditPayMethod(e.target.value)}
+                      className="sm:col-span-4 bg-card border border-card-border rounded px-2 py-1 text-[11px] font-mono text-foreground"
+                    >
+                      <option value="TRANSFERENCIA_BANCARIA">Transferencia</option>
+                      <option value="EFECTIVO_FUERA">Efectivo fuera de caja</option>
+                      <option value="EFECTIVO_CAJA">Efectivo desde caja</option>
+                      <option value="CHEQUE">Cheque</option>
+                    </select>
+                    <input
+                      type="text"
+                      value={creditPayRef}
+                      onChange={(e) => setCreditPayRef(e.target.value)}
+                      placeholder="Ref. (opc.)"
+                      className="sm:col-span-2 bg-card border border-card-border rounded px-2 py-1 text-[11px] font-mono text-foreground"
+                    />
+                    <button
+                      type="submit"
+                      disabled={savingCreditPayment}
+                      className="sm:col-span-2 px-2 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-semibold disabled:opacity-50"
+                    >
+                      {savingCreditPayment ? '...' : 'Pagar'}
+                    </button>
+                  </form>
+                )}
+              </div>
             )}
 
             <div className="flex justify-between items-center pt-2 border-t border-card-border">

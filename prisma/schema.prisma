@@ -852,6 +852,7 @@ model Purchase {
   user             User             @relation(fields: [userId], references: [id])
 
   items            PurchaseItem[]
+  payments         PurchasePayment[]
 
   createdAt        DateTime         @default(now())
   updatedAt        DateTime         @updatedAt
@@ -860,6 +861,23 @@ model Purchase {
   @@index([supplierId])
   @@index([purchaseDate])
   @@map("purchases")
+}
+
+model PurchasePayment {
+  id               String   @id @default(uuid())
+  purchaseId       String
+  purchase         Purchase @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+  amount           Decimal  @db.Decimal(14, 2)
+  paymentMethod    String   @default("TRANSFERENCIA_BANCARIA") // EFECTIVO_CAJA | EFECTIVO_FUERA | TRANSFERENCIA_BANCARIA | CHEQUE
+  paymentReference String?
+  cashMovementId   String?
+  notes            String?
+  paidAt           DateTime @default(now())
+  userId           String
+  userName         String
+
+  @@index([purchaseId])
+  @@map("purchase_payments")
 }
 
 model PurchaseItem {

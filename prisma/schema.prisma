@@ -93,6 +93,7 @@ enum SifenUnitOfMeasure {
   KILOGRAMO // 83 - Kilogramos
   GRAMO     // 84 - Gramos
   METRO     // 87 - Metros
+  M3        // 110 - Metros cúbicos (m³)
   LITRO     // 88 - Litros
   CAJA      // 78 - Cajas
   PAQUETE   // 80 - Paquetes

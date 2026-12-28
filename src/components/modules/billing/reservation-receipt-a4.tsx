@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatUnitShort } from '@/shared/utils/unit-of-measure';
 import { numberToWordsPYG } from '@/shared/utils/number-to-words';
 
 interface ReservationReceiptA4Props {
@@ -141,7 +142,7 @@ export function ReservationReceiptA4({ sale }: ReservationReceiptA4Props) {
                     <div className="col-span-2 text-neutral-600 font-bold">{item.product?.sku || 'SKU'}</div>
                     <div className="col-span-6 font-semibold uppercase">{item.product?.name || 'Material'}</div>
                     <div className="col-span-2 text-center font-bold">
-                      {item.quantity} {item.product?.unitOfMeasure || 'UN'}
+                      {item.quantity} {formatUnitShort(item.product?.unitOfMeasure)}
                     </div>
                     <div className="col-span-2 text-right font-bold text-black">
                       {formatCurrencyPYG(Number(item.quantity) * Number(item.unitPrice))}

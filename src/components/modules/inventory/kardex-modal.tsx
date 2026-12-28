@@ -3,10 +3,11 @@
 import React, { useState, useEffect } from 'react';
 import { X, Layers, PlusCircle, MinusCircle, History } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatUnitShort } from '@/shared/utils/unit-of-measure';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 
 interface KardexModalProps {
-  product: { id: string; name: string; sku: string; costPrice: string | number } | null;
+  product: { id: string; name: string; sku: string; unitOfMeasure?: string; costPrice: string | number } | null;
   isOpen: boolean;
   onClose: () => void;
   onMovementCreated: () => void;
@@ -108,7 +109,9 @@ export function KardexModal({ product, isOpen, onClose, onMovementCreated }: Kar
 
           <div className="grid grid-cols-2 gap-3">
             <div>
-              <label className="block text-[11px] font-mono text-muted-foreground mb-1">Cantidad</label>
+              <label className="block text-[11px] font-mono text-muted-foreground mb-1">
+                Cantidad ({formatUnitShort(product.unitOfMeasure)})
+              </label>
               <input
                 type="number"
                 step="any"

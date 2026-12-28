@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatUnitOfMeasure } from '@/shared/utils/unit-of-measure';
 import { Layers, ChevronLeft, ChevronRight, AlertCircle, CheckCircle2, Pencil, Check, X, Trash2 } from 'lucide-react';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 
@@ -222,7 +223,7 @@ export function ProductsTable({
                   <td className="py-2 px-3 font-sans text-foreground font-medium max-w-xs truncate" title={p.name}>
                     {p.name}
                   </td>
-                  <td className="py-2 px-3 text-[10px] uppercase">{p.unitOfMeasure}</td>
+                  <td className="py-2 px-3 text-[10px]">{formatUnitOfMeasure(p.unitOfMeasure)}</td>
                   <td className="py-2 px-3">
                     <span className="px-1.5 py-0.5 rounded text-[10px] bg-muted/60 text-foreground border border-card-border">
                       {p.vatRate === 'IVA_10' ? '10%' : p.vatRate === 'IVA_5' ? '5%' : 'Exento'}

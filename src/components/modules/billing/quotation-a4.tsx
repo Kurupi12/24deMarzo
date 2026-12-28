@@ -2,6 +2,7 @@
 
 import React from 'react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatUnitShort } from '@/shared/utils/unit-of-measure';
 import { numberToWordsPYG } from '@/shared/utils/number-to-words';
 
 interface QuotationA4Props {
@@ -115,7 +116,7 @@ export function QuotationA4({ sale }: QuotationA4Props) {
                     {item.product?.sku || 'ART'}
                   </td>
                   <td className="py-1.5 px-2 border-r border-black text-center font-bold">
-                    {item.quantity} {item.product?.unitOfMeasure || 'UN'}
+                    {item.quantity} {formatUnitShort(item.product?.unitOfMeasure)}
                   </td>
                   <td className="py-1.5 px-2 border-r border-black font-sans font-medium">
                     {item.product?.name || 'Material de Construcción'}

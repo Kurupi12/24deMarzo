@@ -179,6 +179,7 @@ export function CreateProductModal({
                 <option value="KILOGRAMO">KILOGRAMO (83)</option>
                 <option value="GRAMO">GRAMO (84)</option>
                 <option value="METRO">METRO (87)</option>
+                <option value="M3">m³ - METRO CÚBICO (110)</option>
                 <option value="LITRO">LITRO (88)</option>
                 <option value="CAJA">CAJA (78)</option>
                 <option value="PAQUETE">PAQUETE (80)</option>

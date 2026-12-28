@@ -5,6 +5,7 @@ export const SifenUnitOfMeasureEnum = z.enum([
   'KILOGRAMO',
   'GRAMO',
   'METRO',
+  'M3',
   'LITRO',
   'CAJA',
   'PAQUETE',

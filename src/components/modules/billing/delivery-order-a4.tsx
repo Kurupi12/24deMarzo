@@ -3,6 +3,7 @@
 import React from 'react';
 import { Scissors } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatUnitShort } from '@/shared/utils/unit-of-measure';
 import { numberToWordsPYG } from '@/shared/utils/number-to-words';
 import { calculateVatBreakdown } from '@/shared/utils/vat-calculator';
 import {
@@ -223,7 +224,7 @@ export function DeliveryOrderA4({ sale }: DeliveryOrderA4Props) {
                       {item.product?.sku || item.product?.code || 'ART'}
                     </td>
                     <td className={`${rowPadding} border-r border-black text-center font-bold`}>
-                      {item.quantity} {item.product?.unitOfMeasure || item.product?.unit || 'UN'}
+                      {item.quantity} {formatUnitShort(item.product?.unitOfMeasure || item.product?.unit)}
                     </td>
                     <td className={`${rowPadding} border-r border-black font-sans font-medium truncate max-w-[210px]`}>
                       {item.product?.name || item.product?.description || 'Material de Construcción'}

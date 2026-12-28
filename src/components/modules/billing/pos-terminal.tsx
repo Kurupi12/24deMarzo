@@ -35,6 +35,7 @@ import {
   UserPlus,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatUnitShort, isCubicMeterUnit, parseDecimalInput } from '@/shared/utils/unit-of-measure';
 import { calculateVatBreakdown } from '@/shared/utils/vat-calculator';
 import { validateParaguayRuc } from '@/shared/utils/ruc-validator';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
@@ -82,6 +83,7 @@ export function PosTerminal({
   const isSubmittingOrderRef = useRef(false);
   const [sourceQuotationId, setSourceQuotationId] = useState<string | null>(null);
   const [cart, setCart] = useState<any[]>([]);
+  const [qtyDrafts, setQtyDrafts] = useState<Record<string, string>>({});
   
   // Cliente & Facturación (comienza limpio; si se deja vacío usa Consumidor Final o genera código interno OC-)
   const [docType, setDocType] = useState<'TICKET' | 'INVOICE' | 'QUOTATION'>('TICKET');
@@ -467,12 +469,14 @@ export function PosTerminal({
 
     const existing = cart.find((i) => i.productId === product.id);
     if (existing) {
+      const nextQty = Math.round((existing.quantity + 1) * 1000) / 1000;
       setCart(
         cart.map((i) =>
           i.productId === product.id
             ? {
                 ...i,
-                quantity: i.quantity + 1,
+                quantity: nextQty,
+                unitOfMeasure: product.unitOfMeasure || i.unitOfMeasure || 'UNIDAD',
                 currentStock: physical,
                 reservedStock: reserved,
                 availableStock: available,
@@ -480,6 +484,7 @@ export function PosTerminal({
             : i
         )
       );
+      setQtyDrafts((prev) => ({ ...prev, [product.id]: String(nextQty) }));
     } else {
       setCart([
         ...cart,
@@ -487,6 +492,7 @@ export function PosTerminal({
           productId: product.id,
           name: product.name,
           sku: product.sku,
+          unitOfMeasure: product.unitOfMeasure || 'UNIDAD',
           unitPrice: Number(product.salePrice),
           originalPrice: Number(product.salePrice),
           costPrice: Number(product.costPrice) || 0,
@@ -497,6 +503,7 @@ export function PosTerminal({
           quantity: 1,
         },
       ]);
+      setQtyDrafts((prev) => ({ ...prev, [product.id]: '1' }));
     }
     setProductSearch('');
     setSearchResults([]);
@@ -511,7 +518,11 @@ export function PosTerminal({
 
   const updateQuantity = (productId: string, qty: number) => {
     if (qty <= 0) return removeFromCart(productId);
-    setCart(cart.map((i) => (i.productId === productId ? { ...i, quantity: qty } : i)));
+    const item = cart.find((i) => i.productId === productId);
+    const isM3 = isCubicMeterUnit(item?.unitOfMeasure);
+    const normalizedQty = isM3 ? Math.round(qty * 1000) / 1000 : Math.max(1, Math.trunc(qty));
+    setCart(cart.map((i) => (i.productId === productId ? { ...i, quantity: normalizedQty } : i)));
+    setQtyDrafts((prev) => ({ ...prev, [productId]: String(normalizedQty) }));
   };
 
   // Modificar precio de venta unitario negociado para un cliente
@@ -977,7 +988,7 @@ export function PosTerminal({
                           <span>
                             Disp.:{' '}
                             <strong className={available <= 0 ? 'text-danger' : 'text-emerald-400'}>
-                              {available}
+                              {available} {formatUnitShort(p.unitOfMeasure)}
                             </strong>
                           </span>
                         </div>
@@ -1051,58 +1062,117 @@ export function PosTerminal({
                       </div>
 
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-card-border/60">
-                        {/* Selector Ergonómico de Cantidad con NumPad Rápido */}
+                        {/* Selector Ergonómico de Cantidad (decimales solo para m³) */}
                         <div className="flex items-center gap-1.5">
-                          <span className="text-[10px] font-mono text-muted-foreground font-semibold">Cant:</span>
-                          <div className="inline-flex items-center rounded border border-card-border bg-card">
-                            <button
-                              type="button"
-                              onClick={() => updateQuantity(item.productId, Math.max(1, item.quantity - 1))}
-                              title="Restar 1"
-                              className="px-1.5 py-1 text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-                            >
-                              <Minus className="w-3 h-3" />
-                            </button>
-                            <input
-                              id={`qty-input-${item.productId}`}
-                              type="number"
-                              min="1"
-                              value={item.quantity}
-                              onFocus={(e) => e.target.select()}
-                              onClick={(e) => (e.target as HTMLInputElement).select()}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  searchInputRef.current?.focus();
-                                }
-                              }}
-                              onChange={(e) => updateQuantity(item.productId, parseInt(e.target.value) || 1)}
-                              className="w-14 bg-transparent text-center font-mono text-foreground font-bold text-xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:outline-none focus:bg-primary/10"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => updateQuantity(item.productId, item.quantity + 1)}
-                              title="Sumar 1"
-                              className="px-1.5 py-1 text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
-                            >
-                              <Plus className="w-3 h-3" />
-                            </button>
-                          </div>
+                          <span className="text-[10px] font-mono text-muted-foreground font-semibold">
+                            Cant ({formatUnitShort(item.unitOfMeasure)}):
+                          </span>
+                          {(() => {
+                            const isM3 = isCubicMeterUnit(item.unitOfMeasure);
+                            const minusStep = isM3 ? 0.5 : 1;
+                            const plusStep = isM3 ? 0.5 : 1;
+                            const minVal = isM3 ? 0.1 : 1;
+                            const quickSteps = isM3 ? [0.5, 1, 5] : [10, 50, 100];
+                            return (
+                              <>
+                                <div className="inline-flex items-center rounded border border-card-border bg-card">
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQuantity(item.productId, Math.max(minVal, Math.round((item.quantity - minusStep) * 1000) / 1000))}
+                                    title={`Restar ${minusStep}`}
+                                    className="px-1.5 py-1 text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
+                                  >
+                                    <Minus className="w-3 h-3" />
+                                  </button>
+                                  {isM3 ? (
+                                    <input
+                                      id={`qty-input-${item.productId}`}
+                                      type="text"
+                                      inputMode="decimal"
+                                      value={qtyDrafts[item.productId] ?? String(item.quantity)}
+                                      onFocus={(e) => e.target.select()}
+                                      onClick={(e) => (e.target as HTMLInputElement).select()}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          searchInputRef.current?.focus();
+                                        }
+                                      }}
+                                      onChange={(e) => {
+                                        const raw = e.target.value;
+                                        if (!/^[0-9]*[.,]?[0-9]{0,3}$/.test(raw)) return;
+                                        setQtyDrafts((prev) => ({ ...prev, [item.productId]: raw }));
+                                        const parsed = parseDecimalInput(raw);
+                                        if (Number.isFinite(parsed) && parsed > 0) {
+                                          const rounded = Math.round(parsed * 1000) / 1000;
+                                          setCart((prevCart) =>
+                                            prevCart.map((i) =>
+                                              i.productId === item.productId ? { ...i, quantity: rounded } : i
+                                            )
+                                          );
+                                        }
+                                      }}
+                                      onBlur={() => {
+                                        const parsed = parseDecimalInput(qtyDrafts[item.productId] ?? '');
+                                        const safe = Number.isFinite(parsed) && parsed > 0 ? Math.round(parsed * 1000) / 1000 : item.quantity;
+                                        setQtyDrafts((prev) => ({ ...prev, [item.productId]: String(safe) }));
+                                        setCart((prevCart) =>
+                                          prevCart.map((i) =>
+                                            i.productId === item.productId ? { ...i, quantity: safe } : i
+                                          )
+                                        );
+                                      }}
+                                      placeholder="0,5"
+                                      className="w-16 bg-transparent text-center font-mono text-foreground font-bold text-xs focus:outline-none focus:bg-primary/10"
+                                    />
+                                  ) : (
+                                    <input
+                                      id={`qty-input-${item.productId}`}
+                                      type="number"
+                                      min="1"
+                                      step="1"
+                                      value={item.quantity}
+                                      onFocus={(e) => e.target.select()}
+                                      onClick={(e) => (e.target as HTMLInputElement).select()}
+                                      onKeyDown={(e) => {
+                                        if (e.key === '.' || e.key === ',') {
+                                          e.preventDefault();
+                                        } else if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          searchInputRef.current?.focus();
+                                        }
+                                      }}
+                                      onChange={(e) => updateQuantity(item.productId, parseInt(e.target.value, 10) || 1)}
+                                      className="w-14 bg-transparent text-center font-mono text-foreground font-bold text-xs [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none focus:outline-none focus:bg-primary/10"
+                                    />
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => updateQuantity(item.productId, Math.round((item.quantity + plusStep) * 1000) / 1000)}
+                                    title={`Sumar ${plusStep}`}
+                                    className="px-1.5 py-1 text-muted-foreground hover:text-foreground hover:bg-muted/40 transition-colors"
+                                  >
+                                    <Plus className="w-3 h-3" />
+                                  </button>
+                                </div>
 
-                          {/* Botones de Volumen Rápido para Materiales de Construcción */}
-                          <div className="hidden sm:flex items-center gap-1 ml-1">
-                            {[10, 50, 100].map((step) => (
-                              <button
-                                key={step}
-                                type="button"
-                                onClick={() => updateQuantity(item.productId, item.quantity + step)}
-                                title={`Sumar ${step} unidades`}
-                                className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-card hover:bg-primary/20 border border-card-border hover:border-primary/40 text-muted-foreground hover:text-primary transition-colors"
-                              >
-                                +{step}
-                              </button>
-                            ))}
-                          </div>
+                                {/* Botones de Volumen Rápido para Materiales de Construcción */}
+                                <div className="hidden sm:flex items-center gap-1 ml-1">
+                                  {quickSteps.map((step) => (
+                                    <button
+                                      key={step}
+                                      type="button"
+                                      onClick={() => updateQuantity(item.productId, Math.round((item.quantity + step) * 1000) / 1000)}
+                                      title={`Sumar ${step}`}
+                                      className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-card hover:bg-primary/20 border border-card-border hover:border-primary/40 text-muted-foreground hover:text-primary transition-colors"
+                                    >
+                                      +{String(step).replace('.', ',')}
+                                    </button>
+                                  ))}
+                                </div>
+                              </>
+                            );
+                          })()}
                         </div>
 
                         {/* Modificador de Precio Unitario (Precio Protegido por Token OTP) */}

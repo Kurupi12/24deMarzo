@@ -69,11 +69,12 @@ export async function PATCH(
 }
 
 /**
- * Permite a Dirección (SUPER_ADMIN / ADMIN) eliminar o anular un recibo de pago
- * duplicado o erróneo en Cuenta Corriente / Libreta para restablecer el saldo real.
+ * Permite a Dirección (SUPER_ADMIN / ADMIN) anular un recibo de pago
+ * en Cuenta Corriente / Libreta conservando la trazabilidad completa (auditoría)
+ * y sin reutilizar su número.
  */
 export async function DELETE(
-  _req: NextRequest,
+  req: NextRequest,
   { params }: { params: { id: string } }
 ) {
   try {
@@ -83,12 +84,18 @@ export async function DELETE(
     if (!isAdmin) {
       return NextResponse.json(
         createErrorResponse(
-          'Solo Dirección puede anular o eliminar recibos de pago registrados en libreta.',
+          'Solo Dirección puede anular recibos de pago registrados en libreta.',
           'FORBIDDEN'
         ),
         { status: 403 }
       );
     }
+
+    const body = await req.json().catch(() => ({}));
+    const cleanReason =
+      typeof body?.reason === 'string' && body.reason.trim()
+        ? body.reason.trim()
+        : 'Anulado por Dirección';
 
     const existing = await prisma.customerPayment.findUnique({
       where: { id: params.id },
@@ -101,22 +108,42 @@ export async function DELETE(
       );
     }
 
-    await prisma.customerPayment.delete({
+    if (existing.status === 'CANCELLED') {
+      return NextResponse.json(
+        createErrorResponse('Este recibo ya fue anulado previamente.', 'ALREADY_CANCELLED'),
+        { status: 400 }
+      );
+    }
+
+    const actorLabel = sessionUser
+      ? `${sessionUser.name} (${sessionUser.role})`
+      : 'Dirección';
+
+    const updated = await prisma.customerPayment.update({
       where: { id: params.id },
+      data: {
+        status: 'CANCELLED',
+        cancelledAt: new Date(),
+        cancelledBy: actorLabel,
+        cancelledReason: cleanReason,
+      },
     });
 
     return NextResponse.json(
       createSuccessResponse({
-        deleted: true,
-        id: existing.id,
-        receiptNumber: existing.receiptNumber,
-        customerRuc: existing.customerRuc,
-        amount: Number(existing.amount),
+        cancelled: true,
+        id: updated.id,
+        receiptNumber: updated.receiptNumber,
+        customerRuc: updated.customerRuc,
+        amount: Number(updated.amount),
+        cancelledAt: updated.cancelledAt,
+        cancelledBy: updated.cancelledBy,
+        cancelledReason: updated.cancelledReason,
       })
     );
   } catch (error: any) {
     return NextResponse.json(
-      createErrorResponse(error.message || 'No se pudo anular el recibo.', 'PAYMENT_DELETE_ERROR'),
+      createErrorResponse(error.message || 'No se pudo anular el recibo.', 'PAYMENT_CANCEL_ERROR'),
       { status: 500 }
     );
   }

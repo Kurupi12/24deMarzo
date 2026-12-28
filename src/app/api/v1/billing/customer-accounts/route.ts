@@ -35,8 +35,9 @@ export async function GET(req: NextRequest) {
         orderBy: { createdAt: 'desc' },
       });
 
+      const activePayments = payments.filter((p) => p.status !== 'CANCELLED');
       const totalDelivered = orders.reduce((sum, o) => sum + Number(o.grandTotal), 0);
-      const totalPaid = payments.reduce((sum, p) => sum + Number(p.amount), 0);
+      const totalPaid = activePayments.reduce((sum, p) => sum + Number(p.amount), 0);
       const currentBalance = totalDelivered - totalPaid;
 
       // Asignación cronológica FIFO: los pagos cubren primero los pedidos más antiguos.
@@ -144,10 +145,12 @@ export async function GET(req: NextRequest) {
         },
       }),
       prisma.customerPayment.findMany({
+        where: { status: { not: 'CANCELLED' } },
         select: {
           customerRuc: true,
           customerName: true,
           amount: true,
+          status: true,
           createdAt: true,
         },
       }),
@@ -233,6 +236,7 @@ export async function GET(req: NextRequest) {
     }
 
     for (const p of payments) {
+      if (p.status === 'CANCELLED') continue;
       const r = p.customerRuc;
       const existing = accountsMap.get(r) || {
         customerRuc: r,

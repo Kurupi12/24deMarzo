@@ -447,6 +447,10 @@ model CustomerPayment {
   paymentReference String?       // N° Comprobante transferencia / cheque
   cashShiftId      String?       // Enlazado a la caja activa del cajero
   notes            String?
+  status           String        @default("ACTIVE") // ACTIVE | CANCELLED
+  cancelledAt      DateTime?
+  cancelledBy      String?
+  cancelledReason  String?
   userId           String
   createdAt        DateTime      @default(now())
 

@@ -31,6 +31,7 @@ import {
   Pencil,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatParaguayDateTime } from '@/shared/utils/paraguay-time';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 import { downloadElementAsPdf, openWhatsAppShareWindow } from '@/shared/utils/pdf-export';
@@ -236,17 +237,25 @@ export function CustomerAccountsPanel({
     if (!isAdmin || deletingPaymentId) return;
     const confirmed = await customConfirm({
       title: `Anular Recibo ${pay.receiptNumber}`,
-      message: `¿Confirmás eliminar el recibo ${pay.receiptNumber} por ${formatCurrencyPYG(Number(pay.amount))}? El saldo pendiente de la cuenta corriente se recalculará automáticamente.`,
-      confirmText: 'Sí, Eliminar Recibo',
+      message: `¿Confirmás anular el recibo ${pay.receiptNumber} por ${formatCurrencyPYG(Number(pay.amount))}? El recibo se conservará como ANULADO para auditoría, sin reutilizar su número, y el saldo se recalculará automáticamente.`,
+      confirmText: 'Sí, Anular Recibo',
       cancelText: 'Cancelar',
       variant: 'danger',
     });
     if (!confirmed) return;
 
+    const reasonInput = window.prompt(
+      `Motivo de anulación de ${pay.receiptNumber} (opcional):`,
+      'Recibo anulado por Dirección'
+    );
+    const reason = (reasonInput || '').trim() || 'Recibo anulado por Dirección';
+
     setDeletingPaymentId(pay.id);
     try {
       const res = await fetch(`/api/v1/billing/customer-accounts/payment/${pay.id}`, {
         method: 'DELETE',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reason }),
       });
       const json = await res.json();
       if (res.ok && json.success) {
@@ -255,14 +264,14 @@ export function CustomerAccountsPanel({
           selectedRuc ? fetchDetail(selectedRuc) : Promise.resolve(),
         ]);
         await customAlert({
-          title: 'Recibo Eliminado',
-          message: `Se eliminó el recibo ${pay.receiptNumber}. El saldo de la cuenta quedó actualizado.`,
+          title: 'Recibo Anulado',
+          message: `El recibo ${pay.receiptNumber} quedó registrado como ANULADO para auditoría y el saldo de la cuenta se actualizó.`,
           variant: 'success',
         });
       } else {
         await customAlert({
-          title: 'No se pudo eliminar',
-          message: json.error?.message || 'Error al eliminar el recibo de pago.',
+          title: 'No se pudo anular',
+          message: json.error?.message || 'Error al anular el recibo de pago.',
           variant: 'danger',
         });
       }
@@ -1283,9 +1292,31 @@ export function CustomerAccountsPanel({
                                               {pay.paymentReference ? ` (Ref: ${pay.paymentReference})` : ''}
                                               {pay.notes ? ` - "${pay.notes}"` : ''}
                                             </span>
+                                            {pay.status === 'CANCELLED' && (
+                                              <div className="mt-1 inline-flex flex-wrap items-center gap-1.5 text-[9.5px] font-mono text-red-400">
+                                                <span className="px-1.5 py-0.5 rounded bg-red-500/15 border border-red-500/30 font-bold">
+                                                  ANULADO
+                                                </span>
+                                                {pay.cancelledAt && (
+                                                  <span>el {formatParaguayDateTime(pay.cancelledAt)}</span>
+                                                )}
+                                                {pay.cancelledBy && <span>por {pay.cancelledBy}</span>}
+                                                {pay.cancelledReason && (
+                                                  <span className="italic text-red-300/90">
+                                                    &bull; Motivo: {pay.cancelledReason}
+                                                  </span>
+                                                )}
+                                              </div>
+                                            )}
                                           </td>
                                           <td className="py-2 px-3 text-right text-muted-foreground">-</td>
-                                          <td className="py-2 px-3 text-right font-bold text-emerald-400">
+                                          <td
+                                            className={`py-2 px-3 text-right font-bold ${
+                                              pay.status === 'CANCELLED'
+                                                ? 'text-red-400/70 line-through'
+                                                : 'text-emerald-400'
+                                            }`}
+                                          >
                                             {formatCurrencyPYG(Number(pay.amount))}
                                           </td>
                                           <td className="py-2 px-3 text-center">
@@ -1306,8 +1337,9 @@ export function CustomerAccountsPanel({
                                                 <Printer className="w-3 h-3" />
                                                 <span>Recibo / PDF</span>
                                               </button>
-                                              {(pay.paymentMethod === 'TRANSFERENCIA_BANCARIA' ||
-                                                pay.paymentMethod === 'CHEQUE') && (
+                                              {pay.status !== 'CANCELLED' &&
+                                                (pay.paymentMethod === 'TRANSFERENCIA_BANCARIA' ||
+                                                  pay.paymentMethod === 'CHEQUE') && (
                                                 <button
                                                   type="button"
                                                   onClick={() => {
@@ -1329,13 +1361,13 @@ export function CustomerAccountsPanel({
                                                   <span>{!pay.paymentReference ? 'Cargar Ref.' : 'Ref.'}</span>
                                                 </button>
                                               )}
-                                              {isAdmin && (
+                                              {isAdmin && pay.status !== 'CANCELLED' && (
                                                 <button
                                                   type="button"
                                                   disabled={deletingPaymentId === pay.id}
                                                   onClick={() => handleDeletePayment(pay)}
                                                   className="inline-flex items-center gap-1 px-2 py-1 rounded bg-red-500/10 hover:bg-red-500/25 border border-red-500/30 text-red-400 text-[10px] font-semibold transition-colors disabled:opacity-50"
-                                                  title="Eliminar recibo duplicado o mal cargado"
+                                                  title="Anular recibo conservando historial de auditoría"
                                                 >
                                                   <Trash2 className="w-3 h-3" />
                                                   <span>{deletingPaymentId === pay.id ? '...' : 'Anular'}</span>

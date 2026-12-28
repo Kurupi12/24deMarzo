@@ -132,9 +132,9 @@ export async function GET() {
       const cashSales = cashSalesList.reduce((sum, s) => sum + getSaleCashAmount(s), 0);
       const cashSalesCount = cashSalesList.length;
 
-      // Cobros de cuentas corrientes o pagos a cuenta de clientes cobrados en efectivo
+      // Cobros de cuentas corrientes o pagos a cuenta de clientes cobrados en efectivo (excluye anulados)
       const customerPaymentsCashList = (currentShift.customerPayments || []).filter(
-        (cp) => cp.paymentMethod === 'EFECTIVO'
+        (cp) => cp.status !== 'CANCELLED' && cp.paymentMethod === 'EFECTIVO'
       );
       const customerPaymentsCash = customerPaymentsCashList.reduce((sum, cp) => sum + Number(cp.amount), 0);
       const customerPaymentsCashCount = customerPaymentsCashList.length;
@@ -178,6 +178,7 @@ export async function GET() {
       // para descontar del total pendiente en Libreta las ventas que el cliente ya pagó hoy.
       const shiftPaymentsPoolByRuc = new Map<string, number>();
       for (const cp of currentShift.customerPayments || []) {
+        if (cp.status === 'CANCELLED') continue;
         const key = (cp.customerRuc || '').trim().toUpperCase();
         if (!key) continue;
         shiftPaymentsPoolByRuc.set(key, (shiftPaymentsPoolByRuc.get(key) || 0) + Number(cp.amount || 0));
@@ -212,7 +213,7 @@ export async function GET() {
       }
 
       const customerPaymentsTransferTotal = (currentShift.customerPayments || [])
-        .filter((cp) => cp.paymentMethod === 'TRANSFERENCIA_BANCARIA')
+        .filter((cp) => cp.status !== 'CANCELLED' && cp.paymentMethod === 'TRANSFERENCIA_BANCARIA')
         .reduce((sum, cp) => sum + Number(cp.amount), 0);
 
       metrics = {

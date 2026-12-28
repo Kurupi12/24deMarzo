@@ -49,7 +49,10 @@ export async function GET(req: NextRequest) {
           },
         }),
         prisma.customerPayment.findMany({
-          where: { customerRuc: { in: rucs } },
+          where: {
+            customerRuc: { in: rucs },
+            status: { not: 'CANCELLED' },
+          },
           orderBy: { createdAt: 'asc' },
           select: {
             customerRuc: true,

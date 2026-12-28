@@ -4,6 +4,7 @@ import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-r
 import { getSessionUser } from '@/lib/auth/session';
 import { AppError } from '@/shared/errors/app-error';
 import { applyScheduledOrderUpdate } from '@/modules/billing/utils/scheduled-order-items';
+import { formatParaguayDateTime } from '@/shared/utils/paraguay-time';
 
 export const dynamic = 'force-dynamic';
 
@@ -95,13 +96,7 @@ export async function DELETE(
 
     const actorLabel = sessionUser ? `${sessionUser.name} (${sessionUser.role})` : 'Operador Mostrador';
     const cleanReason = rawReason || 'Reserva eliminada/cancelada antes del despacho';
-    const cancelledAtStr = new Date().toLocaleString('es-PY', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const cancelledAtStr = formatParaguayDateTime(new Date());
     const auditStamp = `[RESERVA ELIMINADA el ${cancelledAtStr} por ${actorLabel} | Motivo: ${cleanReason}]`;
     const nextNotes = [sale.deliveryNotes?.trim(), auditStamp].filter(Boolean).join(' — ');
 

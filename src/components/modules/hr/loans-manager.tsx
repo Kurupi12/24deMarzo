@@ -28,6 +28,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatCalendarDate } from '@/shared/utils/paraguay-time';
 import { useAuth } from '@/lib/auth/auth-context';
 import { useCustomDialog } from '@/components/common/custom-dialog-provider';
 import { DateInputPY } from '@/components/common/date-input-py';
@@ -240,8 +241,8 @@ export function LoansManager({
     calculationMode === 'BY_WEEKS'
       ? Number(weeksCount) || 0
       : Number(totalAmount) > 0 && Number(installmentAmount) > 0
-      ? Math.ceil(Number(totalAmount) / Number(installmentAmount))
-      : 0;
+        ? Math.ceil(Number(totalAmount) / Number(installmentAmount))
+        : 0;
 
   // Resumen de amortización exacto
   const getAmortizationSummary = () => {
@@ -645,27 +646,24 @@ export function LoansManager({
             <button
               type="button"
               onClick={() => setFilterStatus('ALL')}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                filterStatus === 'ALL' ? 'bg-primary text-white font-semibold' : 'text-muted-foreground hover:text-foreground'
-              }`}
+              className={`px-2.5 py-1 rounded font-medium transition-colors ${filterStatus === 'ALL' ? 'bg-primary text-white font-semibold' : 'text-muted-foreground hover:text-foreground'
+                }`}
             >
               Todos
             </button>
             <button
               type="button"
               onClick={() => setFilterStatus('ACTIVE')}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                filterStatus === 'ACTIVE' ? 'bg-emerald-600 text-white font-semibold' : 'text-muted-foreground hover:text-foreground'
-              }`}
+              className={`px-2.5 py-1 rounded font-medium transition-colors ${filterStatus === 'ACTIVE' ? 'bg-emerald-600 text-white font-semibold' : 'text-muted-foreground hover:text-foreground'
+                }`}
             >
               Activos
             </button>
             <button
               type="button"
               onClick={() => setFilterStatus('PAID')}
-              className={`px-2.5 py-1 rounded font-medium transition-colors ${
-                filterStatus === 'PAID' ? 'bg-blue-600 text-white font-semibold' : 'text-muted-foreground hover:text-foreground'
-              }`}
+              className={`px-2.5 py-1 rounded font-medium transition-colors ${filterStatus === 'PAID' ? 'bg-blue-600 text-white font-semibold' : 'text-muted-foreground hover:text-foreground'
+                }`}
             >
               Saldados
             </button>
@@ -749,7 +747,7 @@ export function LoansManager({
                               )}
                             </div>
                             <div className="text-[10px] text-muted-foreground font-mono">
-                              {loan.employee.jobTitle} • Otorgado: {new Date(loan.issueDate).toLocaleDateString('es-PY')}
+                              {loan.employee.jobTitle} • Otorgado: {formatCalendarDate(loan.issueDate)}
                             </div>
                           </div>
                         </div>
@@ -771,9 +769,8 @@ export function LoansManager({
                           </div>
                           <div className="w-full bg-[#0d121c] h-2 rounded-full overflow-hidden border border-card-border">
                             <div
-                              className={`h-full transition-all duration-300 ${
-                                loan.status === 'PAID' ? 'bg-blue-500' : 'bg-primary'
-                              }`}
+                              className={`h-full transition-all duration-300 ${loan.status === 'PAID' ? 'bg-blue-500' : 'bg-primary'
+                                }`}
                               style={{ width: `${percentPaid}%` }}
                             />
                           </div>
@@ -845,7 +842,7 @@ export function LoansManager({
       {isCreateModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 select-none">
           <div className="w-full max-w-lg bg-card border border-card-border rounded-xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
-            
+
             <div className="p-4 bg-[#0b0e14] border-b border-card-border flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Coins className="w-4 h-4 text-primary" />
@@ -865,11 +862,10 @@ export function LoansManager({
             <form onSubmit={handleCreateSubmit} className="p-5 space-y-4 max-h-[85vh] overflow-y-auto">
               {createFeedback && (
                 <div
-                  className={`p-3 rounded-lg text-xs flex items-center gap-2 ${
-                    createFeedback.type === 'success'
-                      ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
-                      : 'bg-red-500/10 border border-red-500/30 text-red-400'
-                  }`}
+                  className={`p-3 rounded-lg text-xs flex items-center gap-2 ${createFeedback.type === 'success'
+                    ? 'bg-emerald-500/10 border border-emerald-500/30 text-emerald-400'
+                    : 'bg-red-500/10 border border-red-500/30 text-red-400'
+                    }`}
                 >
                   {createFeedback.type === 'success' ? (
                     <CheckCircle2 className="w-4 h-4 shrink-0" />
@@ -915,11 +911,10 @@ export function LoansManager({
                         setReason('');
                       }
                     }}
-                    className={`p-3 rounded-lg border text-left transition-all ${
-                      disbursedFromCash
-                        ? 'bg-emerald-500/10 border-emerald-500/40 ring-1 ring-emerald-500/40 text-foreground'
-                        : 'bg-[#0d121c] border-card-border text-muted-foreground hover:bg-[#131b28]'
-                    }`}
+                    className={`p-3 rounded-lg border text-left transition-all ${disbursedFromCash
+                      ? 'bg-emerald-500/10 border-emerald-500/40 ring-1 ring-emerald-500/40 text-foreground'
+                      : 'bg-[#0d121c] border-card-border text-muted-foreground hover:bg-[#131b28]'
+                      }`}
                   >
                     <div className="flex items-center gap-2 font-semibold text-xs text-emerald-400 mb-1">
                       <DollarSign className="w-4 h-4" />
@@ -938,11 +933,10 @@ export function LoansManager({
                         setReason('Financiación de sobregiro de vales semanales');
                       }
                     }}
-                    className={`p-3 rounded-lg border text-left transition-all ${
-                      !disbursedFromCash
-                        ? 'bg-purple-500/10 border-purple-500/40 ring-1 ring-purple-500/40 text-foreground'
-                        : 'bg-[#0d121c] border-card-border text-muted-foreground hover:bg-[#131b28]'
-                    }`}
+                    className={`p-3 rounded-lg border text-left transition-all ${!disbursedFromCash
+                      ? 'bg-purple-500/10 border-purple-500/40 ring-1 ring-purple-500/40 text-foreground'
+                      : 'bg-[#0d121c] border-card-border text-muted-foreground hover:bg-[#131b28]'
+                      }`}
                   >
                     <div className="flex items-center gap-2 font-semibold text-xs text-purple-400 mb-1">
                       <FileSpreadsheet className="w-4 h-4" />
@@ -1005,22 +999,20 @@ export function LoansManager({
                     <button
                       type="button"
                       onClick={() => switchCalculationMode('BY_WEEKS')}
-                      className={`px-2.5 py-1 rounded transition-colors ${
-                        calculationMode === 'BY_WEEKS'
-                          ? 'bg-primary text-white font-semibold'
-                          : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      className={`px-2.5 py-1 rounded transition-colors ${calculationMode === 'BY_WEEKS'
+                        ? 'bg-primary text-white font-semibold'
+                        : 'text-muted-foreground hover:text-foreground'
+                        }`}
                     >
                       Por N° de Cuotas (Semanas)
                     </button>
                     <button
                       type="button"
                       onClick={() => switchCalculationMode('BY_AMOUNT')}
-                      className={`px-2.5 py-1 rounded transition-colors ${
-                        calculationMode === 'BY_AMOUNT'
-                          ? 'bg-primary text-white font-semibold'
-                          : 'text-muted-foreground hover:text-foreground'
-                      }`}
+                      className={`px-2.5 py-1 rounded transition-colors ${calculationMode === 'BY_AMOUNT'
+                        ? 'bg-primary text-white font-semibold'
+                        : 'text-muted-foreground hover:text-foreground'
+                        }`}
                     >
                       Por Cuota Semanal Fija
                     </button>
@@ -1030,9 +1022,8 @@ export function LoansManager({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
                   {/* Campo N° de Semanas / Cuotas */}
                   <div className="space-y-1">
-                    <label className={`text-[11px] font-semibold flex items-center gap-1.5 ${
-                      calculationMode === 'BY_WEEKS' ? 'text-primary' : 'text-muted-foreground'
-                    }`}>
+                    <label className={`text-[11px] font-semibold flex items-center gap-1.5 ${calculationMode === 'BY_WEEKS' ? 'text-primary' : 'text-muted-foreground'
+                      }`}>
                       <span>Cantidad de Cuotas (Semanas):</span>
                     </label>
                     <div className="relative">
@@ -1045,11 +1036,10 @@ export function LoansManager({
                         onChange={(e) => handleWeeksCountChange(e.target.value)}
                         placeholder="ej. 11 o 13"
                         required
-                        className={`w-full bg-[#0d121c] border rounded-lg pl-3 pr-16 py-2 text-xs font-mono font-bold text-foreground focus:outline-none text-right ${
-                          calculationMode === 'BY_WEEKS'
-                            ? 'border-primary ring-1 ring-primary/30'
-                            : 'border-card-border'
-                        }`}
+                        className={`w-full bg-[#0d121c] border rounded-lg pl-3 pr-16 py-2 text-xs font-mono font-bold text-foreground focus:outline-none text-right ${calculationMode === 'BY_WEEKS'
+                          ? 'border-primary ring-1 ring-primary/30'
+                          : 'border-card-border'
+                          }`}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono text-muted-foreground">
                         semanas
@@ -1059,9 +1049,8 @@ export function LoansManager({
 
                   {/* Campo Monto Cuota Semanal */}
                   <div className="space-y-1">
-                    <label className={`text-[11px] font-semibold flex items-center gap-1.5 ${
-                      calculationMode === 'BY_AMOUNT' ? 'text-primary' : 'text-muted-foreground'
-                    }`}>
+                    <label className={`text-[11px] font-semibold flex items-center gap-1.5 ${calculationMode === 'BY_AMOUNT' ? 'text-primary' : 'text-muted-foreground'
+                      }`}>
                       <span>Cuota Semanal {calculationMode === 'BY_WEEKS' ? '(Calculada)' : 'Fija'}:</span>
                     </label>
                     <div className="relative">
@@ -1073,11 +1062,10 @@ export function LoansManager({
                         onChange={(e) => handleInstallmentAmountChange(e.target.value)}
                         placeholder="ej. 73819"
                         required
-                        className={`w-full bg-[#0d121c] border rounded-lg pl-3 pr-10 py-2 text-xs font-mono font-bold text-foreground focus:outline-none text-right ${
-                          calculationMode === 'BY_AMOUNT'
-                            ? 'border-primary ring-1 ring-primary/30'
-                            : 'border-card-border'
-                        }`}
+                        className={`w-full bg-[#0d121c] border rounded-lg pl-3 pr-10 py-2 text-xs font-mono font-bold text-foreground focus:outline-none text-right ${calculationMode === 'BY_AMOUNT'
+                          ? 'border-primary ring-1 ring-primary/30'
+                          : 'border-card-border'
+                          }`}
                       />
                       <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] font-mono text-muted-foreground">
                         Gs.
@@ -1191,19 +1179,18 @@ export function LoansManager({
       {selectedLoan && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in duration-150 select-none">
           <div className="w-full max-w-xl bg-card border border-card-border rounded-xl shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150">
-            
+
             {/* Cabecera */}
             <div className="p-4 bg-[#0b0e14] border-b border-card-border flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-semibold text-foreground flex items-center gap-2 flex-wrap">
                   <span>Cronograma & Cuotas • {selectedLoan.loanNumber}</span>
-                  <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${
-                    selectedLoan.status === 'ACTIVE'
-                      ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
-                      : selectedLoan.status === 'PAID'
+                  <span className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded border ${selectedLoan.status === 'ACTIVE'
+                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-400'
+                    : selectedLoan.status === 'PAID'
                       ? 'border-blue-500/30 bg-blue-500/10 text-blue-400'
                       : 'border-amber-500/30 bg-amber-500/10 text-amber-400'
-                  }`}>
+                    }`}>
                     {selectedLoan.status}
                   </span>
                   {selectedLoan.disbursedFromCash ? (
@@ -1292,19 +1279,17 @@ export function LoansManager({
                 return (
                   <div
                     key={inst.id}
-                    className={`p-2.5 rounded-lg border text-xs flex items-center justify-between transition-colors ${
-                      inst.isDeducted
-                        ? 'bg-emerald-500/5 border-emerald-500/20 text-foreground'
-                        : 'bg-[#0d121c] border-card-border text-muted-foreground'
-                    }`}
+                    className={`p-2.5 rounded-lg border text-xs flex items-center justify-between transition-colors ${inst.isDeducted
+                      ? 'bg-emerald-500/5 border-emerald-500/20 text-foreground'
+                      : 'bg-[#0d121c] border-card-border text-muted-foreground'
+                      }`}
                   >
                     <div className="flex items-center gap-2.5">
                       <div
-                        className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-[10px] font-mono ${
-                          inst.isDeducted
-                            ? 'bg-emerald-500 text-white'
-                            : 'bg-muted text-muted-foreground'
-                        }`}
+                        className={`w-6 h-6 rounded-full flex items-center justify-center font-bold text-[10px] font-mono ${inst.isDeducted
+                          ? 'bg-emerald-500 text-white'
+                          : 'bg-muted text-muted-foreground'
+                          }`}
                       >
                         {inst.isDeducted ? <Check className="w-3.5 h-3.5" /> : inst.installmentNumber}
                       </div>

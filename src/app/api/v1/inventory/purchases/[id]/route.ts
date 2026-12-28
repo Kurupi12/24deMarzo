@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getSessionUser } from '@/lib/auth/session';
 import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-response';
+import { formatParaguayDateTime } from '@/shared/utils/paraguay-time';
 
 export const dynamic = 'force-dynamic';
 
@@ -48,13 +49,7 @@ export async function DELETE(
     const cashMatch = (purchase.notes || '').match(/\[CASH_MOV:([^\]]+)\]/);
     const cashMovementId = cashMatch?.[1]?.trim() || null;
 
-    const cancelledAtStr = new Date().toLocaleString('es-PY', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const cancelledAtStr = formatParaguayDateTime(new Date());
     const actorLabel = `${sessionUser.name} (${sessionUser.role})`;
     const auditStamp = `[ANULADO el ${cancelledAtStr} por ${actorLabel} | Motivo: ${cleanReason}]`;
 

@@ -3,6 +3,7 @@ import { prisma } from '@/lib/prisma';
 import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-response';
 import { resolveCustomerRuc, syncCustomerMaster } from '@/modules/billing/utils/customer-identity';
 import { getSessionUser } from '@/lib/auth/session';
+import { formatParaguayDateTime } from '@/shared/utils/paraguay-time';
 
 export const dynamic = 'force-dynamic';
 
@@ -175,13 +176,7 @@ export async function DELETE(
       actorLabel = fallbackUser ? `${fallbackUser.name} (${fallbackUser.role})` : 'Operador Mostrador';
     }
 
-    const cancelledAtStr = new Date().toLocaleString('es-PY', {
-      day: '2-digit',
-      month: '2-digit',
-      year: 'numeric',
-      hour: '2-digit',
-      minute: '2-digit',
-    });
+    const cancelledAtStr = formatParaguayDateTime(new Date());
 
     const auditStamp = `[ANULADO el ${cancelledAtStr} por ${actorLabel} | Motivo: ${cleanReason}]`;
     const nextDeliveryNotes = [sale.deliveryNotes?.trim(), auditStamp].filter(Boolean).join(' — ');

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
+import { parseParaguayCalendarDate } from '@/shared/utils/paraguay-time';
 import { addDays } from 'date-fns';
 
 export async function GET(req: NextRequest) {
@@ -118,8 +119,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Fechas
-    const loanIssueDate = issueDate ? new Date(issueDate) : new Date();
+    // Fechas (anclar fechas calendario YYYY-MM-DD a mediodía UTC para evitar corrimiento a día anterior en Paraguay)
+    const loanIssueDate = issueDate ? parseParaguayCalendarDate(issueDate) : new Date();
     
     // Si no se especifica primer sábado, buscar el próximo sábado
     // Para financiación de sobregiros (disbursedFromCash = false), la deducción inicia indefectiblemente el SÁBADO DE LA PRÓXIMA SEMANA

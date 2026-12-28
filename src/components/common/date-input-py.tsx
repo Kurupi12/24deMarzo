@@ -124,7 +124,10 @@ export function DateInputPY({
         onBlur={handleBlur}
         onFocus={(e) => e.target.select()}
         placeholder={placeholder}
-        className={`w-full pr-12 font-mono ${className}`}
+        className={`w-full pr-12 font-mono ${
+          className ||
+          'bg-[#0d121c] border border-card-border rounded px-2.5 py-1.5 text-foreground placeholder:text-muted-foreground text-xs focus:outline-none focus:border-primary'
+        }`}
       />
 
       {allowClear && text && (
@@ -158,6 +161,7 @@ export function DateInputPY({
         aria-hidden="true"
         value={value || ''}
         onChange={(e) => onChange(e.target.value)}
+        style={{ colorScheme: 'dark' }}
         className="sr-only pointer-events-none"
       />
     </div>

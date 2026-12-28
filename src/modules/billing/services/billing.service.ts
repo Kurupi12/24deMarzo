@@ -184,14 +184,42 @@ export class BillingService {
 
         // 2. Gestión de Stock en lote: Si es presupuesto NO toca stock; si es programado reserva; si es entrega inmediata deduce
         if (!isQuotation && warehouse) {
-          const productIds = itemCalculations.map((item) => item.productId);
+          const productIds = Array.from(new Set(itemCalculations.map((item) => item.productId)));
           const stockItems = await tx.stockItem.findMany({
             where: {
               warehouseId: warehouse.id,
               productId: { in: productIds },
             },
+            include: {
+              product: { select: { name: true, sku: true } },
+            },
           });
           const stockMap = new Map(stockItems.map((si) => [si.productId, si]));
+
+          // Validar stock disponible real (Físico - Reservado) antes de modificar cualquier registro
+          const requestedByProduct = new Map<string, number>();
+          for (const item of itemCalculations) {
+            requestedByProduct.set(
+              item.productId,
+              (requestedByProduct.get(item.productId) || 0) + Number(item.quantity || 0)
+            );
+          }
+
+          for (const [productId, reqQty] of Array.from(requestedByProduct.entries())) {
+            const stockItem = stockMap.get(productId);
+            if (!stockItem) continue;
+            const physical = Number(stockItem.currentStock || 0);
+            const reserved = Number(stockItem.reservedStock || 0);
+            const available = Math.max(0, physical - reserved);
+            if (reqQty > available) {
+              const label = stockItem.product?.name || stockItem.product?.sku || productId;
+              throw new AppError(
+                `Stock disponible insuficiente para "${label}" (Físico: ${physical}, Reservado: ${reserved}, Disponible: ${available}, Solicitado: ${reqQty}).`,
+                409,
+                'INSUFFICIENT_AVAILABLE_STOCK'
+              );
+            }
+          }
 
           for (const item of itemCalculations) {
             const stockItem = stockMap.get(item.productId);
@@ -203,6 +231,7 @@ export class BillingService {
                   where: { id: stockItem.id },
                   data: { reservedStock: Number(stockItem.reservedStock || 0) + item.quantity },
                 });
+                stockItem.reservedStock = (Number(stockItem.reservedStock || 0) + item.quantity) as any;
               } else {
                 // Deducción inmediata física
                 const prevStock = Number(stockItem.currentStock || 0);
@@ -212,6 +241,7 @@ export class BillingService {
                   where: { id: stockItem.id },
                   data: { currentStock: newStock },
                 });
+                stockItem.currentStock = newStock as any;
 
                 await tx.stockMovement.create({
                   data: {

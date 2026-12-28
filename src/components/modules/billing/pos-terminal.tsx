@@ -461,9 +461,25 @@ export function PosTerminal({
   }, [productSearch, executeProductSearch]);
 
   const addToCart = (product: any) => {
+    const physical = Number(product.stockItems?.[0]?.currentStock ?? 0);
+    const reserved = Number(product.stockItems?.[0]?.reservedStock ?? 0);
+    const available = Math.max(0, physical - reserved);
+
     const existing = cart.find((i) => i.productId === product.id);
     if (existing) {
-      setCart(cart.map((i) => (i.productId === product.id ? { ...i, quantity: i.quantity + 1 } : i)));
+      setCart(
+        cart.map((i) =>
+          i.productId === product.id
+            ? {
+                ...i,
+                quantity: i.quantity + 1,
+                currentStock: physical,
+                reservedStock: reserved,
+                availableStock: available,
+              }
+            : i
+        )
+      );
     } else {
       setCart([
         ...cart,
@@ -475,6 +491,9 @@ export function PosTerminal({
           originalPrice: Number(product.salePrice),
           costPrice: Number(product.costPrice) || 0,
           vatRate: product.vatRate,
+          currentStock: physical,
+          reservedStock: reserved,
+          availableStock: available,
           quantity: 1,
         },
       ]);
@@ -935,21 +954,38 @@ export function PosTerminal({
                   No se encontraron productos para &ldquo;{productSearch}&rdquo;.
                 </div>
               ) : (
-                searchResults.map((p, idx) => (
-                  <div
-                    key={p.id}
-                    onClick={() => addToCart(p)}
-                    className={`p-3 cursor-pointer flex items-center justify-between text-sm transition-colors ${
-                      idx === highlightedIdx ? 'bg-primary/15' : 'hover:bg-muted/40'
-                    }`}
-                  >
-                    <div className="flex-1 pr-3">
-                      <span className="font-mono font-bold text-primary mr-2 px-1.5 py-0.5 bg-primary/10 rounded text-xs">{p.sku}</span>
-                      <span className="text-foreground font-medium">{p.name}</span>
+                searchResults.map((p, idx) => {
+                  const physical = Number(p.stockItems?.[0]?.currentStock ?? 0);
+                  const reserved = Number(p.stockItems?.[0]?.reservedStock ?? 0);
+                  const available = Math.max(0, physical - reserved);
+                  return (
+                    <div
+                      key={p.id}
+                      onClick={() => addToCart(p)}
+                      className={`p-3 cursor-pointer flex items-center justify-between text-sm transition-colors ${
+                        idx === highlightedIdx ? 'bg-primary/15' : 'hover:bg-muted/40'
+                      }`}
+                    >
+                      <div className="flex-1 pr-3">
+                        <div>
+                          <span className="font-mono font-bold text-primary mr-2 px-1.5 py-0.5 bg-primary/10 rounded text-xs">{p.sku}</span>
+                          <span className="text-foreground font-medium">{p.name}</span>
+                        </div>
+                        <div className="mt-1 flex items-center gap-3 text-[10px] font-mono text-muted-foreground">
+                          <span>Físico: <strong className="text-foreground">{physical}</strong></span>
+                          <span>Res.: <strong className={reserved > 0 ? 'text-amber-400' : 'text-muted-foreground'}>{reserved}</strong></span>
+                          <span>
+                            Disp.:{' '}
+                            <strong className={available <= 0 ? 'text-danger' : 'text-emerald-400'}>
+                              {available}
+                            </strong>
+                          </span>
+                        </div>
+                      </div>
+                      <span className="font-mono text-emerald-400 font-bold whitespace-nowrap">{formatCurrencyPYG(Number(p.salePrice))}</span>
                     </div>
-                    <span className="font-mono text-emerald-400 font-bold whitespace-nowrap">{formatCurrencyPYG(Number(p.salePrice))}</span>
-                  </div>
-                ))
+                  );
+                })
               )}
             </div>
           )}
@@ -972,13 +1008,30 @@ export function PosTerminal({
                 {cart.map((item) => {
                   const isBelowCost = item.costPrice > 0 && item.unitPrice < item.costPrice;
                   const isModified = item.unitPrice !== item.originalPrice;
+                  const hasStockInfo = typeof item.availableStock === 'number';
+                  const exceedsAvailable = hasStockInfo && item.quantity > item.availableStock;
 
                   return (
-                    <div key={item.productId} className="p-2.5 rounded bg-[#0d121c] border border-card-border text-xs space-y-1.5">
+                    <div key={item.productId} className={`p-2.5 rounded bg-[#0d121c] border text-xs space-y-1.5 ${exceedsAvailable ? 'border-danger/60' : 'border-card-border'}`}>
                       <div className="flex items-center justify-between">
                         <div className="flex-1 pr-2 truncate">
                           <p className="font-medium text-foreground truncate">{item.name}</p>
-                          <span className="text-[10px] text-muted-foreground font-mono">SKU: {item.sku}</span>
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                            <span className="text-[10px] text-muted-foreground font-mono">SKU: {item.sku}</span>
+                            {hasStockInfo && (
+                              <span className="text-[10px] font-mono text-muted-foreground">
+                                Fís: <strong className="text-foreground">{item.currentStock}</strong>
+                                {' | '}Res: <strong className={item.reservedStock > 0 ? 'text-amber-400' : 'text-muted-foreground'}>{item.reservedStock}</strong>
+                                {' | '}Disp: <strong className={item.availableStock <= 0 ? 'text-danger' : 'text-emerald-400'}>{item.availableStock}</strong>
+                              </span>
+                            )}
+                          </div>
+                          {exceedsAvailable && (
+                            <div className="inline-flex items-center gap-1 text-[9px] font-mono text-danger bg-danger/10 px-1.5 py-0.5 rounded border border-danger/30 mt-1">
+                              <AlertTriangle className="w-3 h-3 text-danger" />
+                              <span>Supera el stock disponible ({item.availableStock})</span>
+                            </div>
+                          )}
                           {isModified && (
                             <span className="ml-2 text-[9px] font-mono text-primary bg-primary/10 px-1 py-0.2 rounded border border-primary/20">
                               Precio de lista: {formatCurrencyPYG(item.originalPrice)}

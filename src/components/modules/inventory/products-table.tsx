@@ -16,7 +16,7 @@ interface ProductItem {
   costPrice: string | number;
   salePrice: string | number;
   minStockAlert: string | number;
-  stockItems: Array<{ currentStock: string | number; warehouse: { name: string } }>;
+  stockItems: Array<{ currentStock: string | number; reservedStock?: string | number; warehouse: { name: string } }>;
 }
 
 interface ProductsTableProps {
@@ -133,7 +133,9 @@ export function ProductsTable({
               <th className="py-2.5 px-3">IVA</th>
               <th className="py-2.5 px-3 text-right">Costo Estim.</th>
               <th className="py-2.5 px-3 text-right">Precio Venta</th>
-              <th className="py-2.5 px-3 text-right">Stock</th>
+              <th className="py-2.5 px-3 text-right">Físico</th>
+              <th className="py-2.5 px-3 text-right">Reservado</th>
+              <th className="py-2.5 px-3 text-right">Disponible</th>
               <th className="py-2.5 px-3 text-right">Estado</th>
               <th className="py-2.5 px-3 text-center">Acciones</th>
             </tr>
@@ -141,9 +143,11 @@ export function ProductsTable({
           <tbody className="divide-y divide-card-border font-mono text-muted-foreground">
             {products.map((p) => {
               const currentStock = Number(p.stockItems?.[0]?.currentStock ?? 0);
+              const reservedStock = Number(p.stockItems?.[0]?.reservedStock ?? 0);
+              const availableStock = Math.max(0, currentStock - reservedStock);
               const minStock = Number(p.minStockAlert ?? 0);
-              const isCritical = currentStock <= 0;
-              const isLow = currentStock > 0 && currentStock <= minStock;
+              const isCritical = availableStock <= 0;
+              const isLow = availableStock > 0 && availableStock <= minStock;
               const isEditing = editingId === p.id;
               const isSelected = Boolean(selectedProductIds?.has(p.id));
 
@@ -228,9 +232,17 @@ export function ProductsTable({
                   <td className="py-2 px-3 text-right font-bold text-foreground">
                     {formatCurrencyPYG(Number(p.salePrice))}
                   </td>
+                  <td className="py-2 px-3 text-right font-semibold text-foreground">
+                    {currentStock}
+                  </td>
+                  <td className="py-2 px-3 text-right font-semibold">
+                    <span className={reservedStock > 0 ? 'text-amber-400' : 'text-muted-foreground'}>
+                      {reservedStock}
+                    </span>
+                  </td>
                   <td className="py-2 px-3 text-right font-bold">
                     <span className={isCritical ? 'text-danger' : isLow ? 'text-warning' : 'text-emerald-400'}>
-                      {currentStock}
+                      {availableStock}
                     </span>
                   </td>
 

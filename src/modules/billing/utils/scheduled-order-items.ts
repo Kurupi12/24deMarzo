@@ -105,6 +105,7 @@ export async function applyScheduledOrderUpdate(
       if (allProductIds.length > 0) {
         const stockItems = await tx.stockItem.findMany({
           where: { warehouseId: warehouse.id, productId: { in: allProductIds } },
+          include: { product: { select: { name: true, sku: true } } },
         });
         const stockMap = new Map(stockItems.map((si) => [si.productId, si]));
 
@@ -113,7 +114,18 @@ export async function applyScheduledOrderUpdate(
           if (delta === 0) continue;
           const stockItem = stockMap.get(pid);
           if (!stockItem) continue;
-          const nextReserved = Math.max(0, Number(stockItem.reservedStock || 0) + delta);
+          const physical = Number(stockItem.currentStock || 0);
+          const reserved = Number(stockItem.reservedStock || 0);
+          const available = Math.max(0, physical - reserved);
+          if (delta > 0 && delta > available) {
+            const label = stockItem.product?.name || stockItem.product?.sku || pid;
+            throw new AppError(
+              `Stock disponible insuficiente para ampliar la reserva de "${label}" (Físico: ${physical}, Reservado: ${reserved}, Disponible adicional: ${available}, Incremento: ${delta}).`,
+              409,
+              'INSUFFICIENT_AVAILABLE_STOCK'
+            );
+          }
+          const nextReserved = Math.max(0, reserved + delta);
           await tx.stockItem.update({
             where: { id: stockItem.id },
             data: { reservedStock: nextReserved },

@@ -115,7 +115,7 @@ export function PurchasesView() {
   const fetchPurchases = async () => {
     setLoadingPurchases(true);
     try {
-      const res = await fetch(`/api/v1/inventory/purchases?search=${encodeURIComponent(searchQuery)}`);
+      const res = await fetch(`/api/v1/inventory/purchases?limit=500&search=${encodeURIComponent(searchQuery)}`);
       const json = await res.json();
       if (json.success) {
         setPurchases(json.data || []);

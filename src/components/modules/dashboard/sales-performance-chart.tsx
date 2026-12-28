@@ -108,13 +108,36 @@ export function SalesPerformanceChart({
     }
   }
 
-  const activeIndex = hoveredIndex ?? (isDaily ? Math.min(16, dataPoints.length - 1) : null);
+  const activeIndex = hoveredIndex !== null && hoveredIndex < dataPoints.length ? hoveredIndex : null;
   const activePoint = activeIndex !== null ? dataPoints[activeIndex] : null;
 
-  const totalDailySum = dailySales.reduce((acc, d) => acc + (d.currentSales || 0), 0) || 27978000;
-  const headlineTotal = isDaily ? totalDailySum : periodSummary.totalSalesCurrentMonth;
-  const headlineGrowth = isDaily ? 29.6 : periodSummary.growthPercent;
+  const totalDailySum = dailySales.reduce((acc, d) => acc + (d.currentSales || 0), 0);
+  const totalDailyPrevSum = dailySales.reduce((acc, d) => acc + (d.previousSales || 0), 0);
+  const totalYearCurrent = monthlySales.reduce((acc, m) => acc + (m.currentSales || 0), 0);
+  const totalYearPrev = monthlySales.reduce((acc, m) => acc + (m.previousSales || 0), 0);
+
+  const headlineTotal =
+    period === 'day'
+      ? totalDailySum
+      : period === 'month'
+      ? periodSummary.totalSalesCurrentMonth
+      : totalYearCurrent;
+
+  const comparisonBase =
+    period === 'day'
+      ? totalDailyPrevSum
+      : period === 'month'
+      ? periodSummary.totalSalesPreviousMonth
+      : totalYearPrev;
+
+  const hasValidGrowth = comparisonBase > 0;
+  const headlineGrowth = hasValidGrowth
+    ? Number((((headlineTotal - comparisonBase) / comparisonBase) * 100).toFixed(1))
+    : 0;
   const isPositiveGrowth = headlineGrowth >= 0;
+  const comparisonLabel = period === 'year' ? 'Año Anterior:' : period === 'month' ? 'Mes Anterior:' : '30 días prev.:';
+  const currentBadgeValue = activePoint ? activePoint.current : headlineTotal;
+  const previousBadgeValue = activePoint ? activePoint.previous : comparisonBase;
 
   return (
     <div className="bg-card border border-card-border rounded-xl shadow-xl overflow-hidden">
@@ -125,20 +148,26 @@ export function SalesPerformanceChart({
             <h2 className="text-3xl font-extrabold font-mono tracking-tight text-foreground">
               {formatCurrencyPYG(headlineTotal)}
             </h2>
-            <div
-              className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
-                isPositiveGrowth
-                  ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
-                  : 'bg-danger/10 text-danger border border-danger/20'
-              }`}
-            >
-              {isPositiveGrowth ? (
-                <ArrowUpRight className="w-3.5 h-3.5" />
-              ) : (
-                <ArrowDownRight className="w-3.5 h-3.5" />
-              )}
-              <span>{Math.abs(headlineGrowth)}%</span>
-            </div>
+            {hasValidGrowth ? (
+              <div
+                className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-semibold ${
+                  isPositiveGrowth
+                    ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                    : 'bg-danger/10 text-danger border border-danger/20'
+                }`}
+              >
+                {isPositiveGrowth ? (
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                ) : (
+                  <ArrowDownRight className="w-3.5 h-3.5" />
+                )}
+                <span>{Math.abs(headlineGrowth)}%</span>
+              </div>
+            ) : (
+              <div className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-mono text-muted-foreground border border-card-border bg-[#090d16]">
+                <span>Sin base previa</span>
+              </div>
+            )}
           </div>
           <p className="text-xs text-muted-foreground mt-1 font-sans">
             Rendimiento Comercial & Facturación SIFEN en Tiempo Real
@@ -151,19 +180,15 @@ export function SalesPerformanceChart({
             <span className="w-2.5 h-2.5 rounded-full bg-[#00d2ff]" />
             <span className="text-[11px] text-muted-foreground">Actual:</span>
             <strong className="text-xs font-mono text-foreground">
-              {formatCurrencyPYG(
-                activePoint ? activePoint.current : (isDaily ? 148500 : periodSummary.totalSalesCurrentMonth)
-              )}
+              {formatCurrencyPYG(currentBadgeValue)}
             </strong>
           </div>
 
           <div className="bg-[#090d16] border border-amber-500/30 rounded-lg px-3 py-1.5 shadow-md flex items-center gap-2">
             <span className="w-2.5 h-2.5 rounded-full bg-[#f59e0b]" />
-            <span className="text-[11px] text-amber-400/80">Mes Anterior:</span>
+            <span className="text-[11px] text-amber-400/80">{comparisonLabel}</span>
             <strong className="text-xs font-mono text-amber-300">
-              {formatCurrencyPYG(
-                activePoint ? activePoint.previous : (isDaily ? 534500 : periodSummary.totalSalesPreviousMonth)
-              )}
+              {formatCurrencyPYG(previousBadgeValue)}
             </strong>
           </div>
 
@@ -171,7 +196,7 @@ export function SalesPerformanceChart({
           <div className="inline-flex rounded-lg bg-[#090d16] border border-card-border p-1 text-xs font-mono">
             <button
               type="button"
-              onClick={() => setPeriod('day')}
+              onClick={() => { setPeriod('day'); setHoveredIndex(null); }}
               className={`px-3 py-1 rounded-md font-medium transition-colors ${
                 period === 'day'
                   ? 'bg-primary text-white shadow-sm'
@@ -182,7 +207,7 @@ export function SalesPerformanceChart({
             </button>
             <button
               type="button"
-              onClick={() => setPeriod('month')}
+              onClick={() => { setPeriod('month'); setHoveredIndex(null); }}
               className={`px-3 py-1 rounded-md font-medium transition-colors ${
                 period === 'month'
                   ? 'bg-primary text-white shadow-sm'
@@ -193,7 +218,7 @@ export function SalesPerformanceChart({
             </button>
             <button
               type="button"
-              onClick={() => setPeriod('year')}
+              onClick={() => { setPeriod('year'); setHoveredIndex(null); }}
               className={`px-3 py-1 rounded-md font-medium transition-colors ${
                 period === 'year'
                   ? 'bg-primary text-white shadow-sm'

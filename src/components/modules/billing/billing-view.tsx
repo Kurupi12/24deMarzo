@@ -12,7 +12,7 @@ import { ScheduledOrdersAlertBanner } from './scheduled-orders-alert-banner';
 import { QuotationsPanel } from './quotations-panel';
 import { EditSaleCustomerModal } from './edit-sale-customer-modal';
 import { EmitSaleInvoiceModal } from './emit-sale-invoice-modal';
-import { ReceiptText, History, Landmark, DollarSign, Receipt, CheckCircle2, BookOpen, Calendar, FileSpreadsheet, Lock, Ban, X, Loader2 } from 'lucide-react';
+import { ReceiptText, History, Landmark, DollarSign, Receipt, CheckCircle2, Clock, BookOpen, Calendar, FileSpreadsheet, Lock, Ban, X, Loader2 } from 'lucide-react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
 import { hasMissingTransferReference } from '@/shared/utils/payment-breakdown';
 import { useAuth } from '@/lib/auth/auth-context';
@@ -58,7 +58,7 @@ export function BillingView() {
   const fetchSales = useCallback(async () => {
     setLoading(true);
     try {
-      const res = await fetch('/api/v1/billing/sales?limit=60');
+      const res = await fetch('/api/v1/billing/sales?limit=500');
       const json = await res.json();
       if (json.success) setSales(json.data || []);
     } finally {
@@ -116,10 +116,17 @@ export function BillingView() {
     }
   }, [activeTab, fetchCashShiftStatus, fetchSales]);
 
-  // Totales acumulados (excluye anuladas)
-  const activeSales = sales.filter((s) => s.status !== 'CANCELLED');
+  // Totales acumulados (excluye anuladas, presupuestos y reservas sin entregar)
+  const activeSales = sales.filter(
+    (s) =>
+      s.status !== 'CANCELLED' &&
+      s.status !== 'QUOTATION' &&
+      !(s.isScheduled && s.deliveryStatus !== 'DELIVERED')
+  );
+  const fiscalSales = activeSales.filter((s) => s.invoice && s.invoice.sifenStatus !== 'CANCELLED');
   const totalBilled = activeSales.reduce((sum, s) => sum + Number(s.grandTotal), 0);
-  const totalVat10 = activeSales.reduce((sum, s) => sum + Number(s.vat10Amount), 0);
+  const totalFiscalVat10 = fiscalSales.reduce((sum, s) => sum + Number(s.vat10Amount), 0);
+  const estimatedInternalVat10 = activeSales.reduce((sum, s) => sum + Number(s.vat10Amount), 0);
   const missingTransferRefsCount = sales.filter((s) => hasMissingTransferReference(s)).length;
 
   return (
@@ -163,29 +170,33 @@ export function BillingView() {
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div className="p-4 rounded-lg bg-card border border-card-border space-y-1">
           <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-            <span>Total Facturado</span>
+            <span>Ventas Internas / Tickets</span>
             <DollarSign className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-xl font-bold font-mono text-emerald-400">{formatCurrencyPYG(totalBilled)}</div>
-          <span className="text-[10px] text-muted-foreground font-mono">{sales.length} comprobantes emitidos</span>
+          <span className="text-[10px] text-muted-foreground font-mono">
+            {activeSales.length} completadas &bull; {fiscalSales.length} con factura fiscal
+          </span>
         </div>
 
         <div className="p-4 rounded-lg bg-card border border-card-border space-y-1">
           <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-            <span>Liquidación IVA 10% (DNIT)</span>
+            <span>IVA Fiscal Emitido (DNIT)</span>
             <Receipt className="w-4 h-4 text-primary" />
           </div>
-          <div className="text-xl font-bold font-mono text-primary">{formatCurrencyPYG(totalVat10)}</div>
-          <span className="text-[10px] text-muted-foreground font-mono">Débito fiscal acumulado</span>
+          <div className="text-xl font-bold font-mono text-primary">{formatCurrencyPYG(totalFiscalVat10)}</div>
+          <span className="text-[10px] text-muted-foreground font-mono">
+            IVA est. tickets internos: {formatCurrencyPYG(estimatedInternalVat10)}
+          </span>
         </div>
 
         <div className="p-4 rounded-lg bg-card border border-card-border space-y-1">
           <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
             <span>Estado SIFEN</span>
-            <CheckCircle2 className="w-4 h-4 text-accent" />
+            <Clock className="w-4 h-4 text-amber-400" />
           </div>
-          <div className="text-xl font-bold font-mono text-accent">100% Operativo</div>
-          <span className="text-[10px] text-muted-foreground font-mono">Kuatia Versión 150</span>
+          <div className="text-xl font-bold font-mono text-amber-400">No conectado</div>
+          <span className="text-[10px] text-muted-foreground font-mono">Modo interno &bull; Pendiente DNIT</span>
         </div>
       </div>
 

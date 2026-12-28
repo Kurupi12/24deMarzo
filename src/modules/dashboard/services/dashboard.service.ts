@@ -10,10 +10,21 @@ import {
 export class DashboardService {
   async getExecutiveMetrics(): Promise<ExecutiveDashboardSummary> {
     const now = new Date();
-    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-    const startOfCurrentMonth = new Date(now.getFullYear(), now.getMonth(), 1);
-    const startOfPreviousMonth = new Date(now.getFullYear(), now.getMonth() - 1, 1);
-    const endOfPreviousMonth = new Date(now.getFullYear(), now.getMonth(), 0, 23, 59, 59);
+    // Calcular fechas en hora local de Paraguay (UTC-3)
+    const pyOffsetMs = 3 * 60 * 60 * 1000;
+    const nowPy = new Date(now.getTime() - pyOffsetMs);
+    const pyYear = nowPy.getUTCFullYear();
+    const pyMonth = nowPy.getUTCMonth();
+    const pyDate = nowPy.getUTCDate();
+
+    const toUtcFromPy = (y: number, m: number, d: number, hh = 0, mm = 0, ss = 0) =>
+      new Date(Date.UTC(y, m, d, hh, mm, ss) + pyOffsetMs);
+
+    const today = toUtcFromPy(pyYear, pyMonth, pyDate);
+    const startOfCurrentMonth = toUtcFromPy(pyYear, pyMonth, 1);
+    const startOfPreviousMonth = toUtcFromPy(pyYear, pyMonth - 1, 1);
+    const endOfPreviousMonth = new Date(startOfCurrentMonth.getTime() - 1);
+    const startOfPreviousYear = toUtcFromPy(pyYear - 1, 0, 1);
 
     const [
       salesTodayAgg,
@@ -24,19 +35,27 @@ export class DashboardService {
       totalProductsCount,
       recentAttendances,
       allSalesLast60Days,
+      allSalesTwoYears,
       purchasesCurrentMonth,
       purchasesPrevMonth,
       topSaleItems,
     ] = await Promise.all([
-      // Ventas de hoy
+      // Ventas completadas de hoy (hora local Paraguay)
       prisma.sale.aggregate({
         where: { createdAt: { gte: today }, status: 'COMPLETED' },
         _count: { id: true },
         _sum: { grandTotal: true },
       }),
-      // Ventas acumuladas totales e IVA
+      // Débito Fiscal IVA 10% SOLO de comprobantes fiscales emitidos (excluye tickets internos no fiscales)
       prisma.sale.aggregate({
-        where: { status: 'COMPLETED' },
+        where: {
+          status: 'COMPLETED',
+          invoice: {
+            is: {
+              sifenStatus: { not: 'CANCELLED' },
+            },
+          },
+        },
         _sum: { grandTotal: true, vat10Amount: true },
       }),
       // Ventas recientes (excluyendo presupuestos)
@@ -76,10 +95,19 @@ export class DashboardService {
       // Ventas de los últimos 60 días
       prisma.sale.findMany({
         where: {
-          createdAt: { gte: new Date(now.getTime() - 60 * 24 * 60 * 60 * 1000) },
+          createdAt: { gte: new Date(today.getTime() - 59 * 24 * 60 * 60 * 1000) },
           status: 'COMPLETED',
         },
         select: { grandTotal: true, createdAt: true, paymentMethod: true, paymentBreakdown: true },
+        orderBy: { createdAt: 'asc' },
+      }),
+      // Ventas reales del año actual y año anterior para gráfico Mes / Año
+      prisma.sale.findMany({
+        where: {
+          createdAt: { gte: startOfPreviousYear },
+          status: 'COMPLETED',
+        },
+        select: { grandTotal: true, createdAt: true },
         orderBy: { createdAt: 'asc' },
       }),
       // Compras de mercadería en Kardex del mes actual
@@ -115,15 +143,14 @@ export class DashboardService {
     const weeklyIpsTotal = Math.round(weeklyPayrollTotal * 0.09);
     const monthlyPayrollEstimated = weeklyPayrollTotal * 4;
 
-    // --- Procesamiento de Ventas Diarias (Últimos 30 días con comparación del mes anterior) ---
+    // --- Procesamiento de Ventas Diarias (Últimos 30 días en hora Paraguay vs 30 días previos) ---
     const dailySalesMap: { [day: number]: { current: number; currentTickets: number; prev: number; prevTickets: number; label: string; date: string } } = {};
 
     for (let i = 29; i >= 0; i--) {
-      const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-      const dayNum = i;
-      const dateStr = d.toISOString().split('T')[0];
-      const dayLabel = `${d.getDate()}/${d.getMonth() + 1}`;
-      dailySalesMap[dayNum] = { current: 0, currentTickets: 0, prev: 0, prevTickets: 0, label: dayLabel, date: dateStr };
+      const dPy = new Date(Date.UTC(pyYear, pyMonth, pyDate - i));
+      const dateStr = dPy.toISOString().split('T')[0];
+      const dayLabel = `${dPy.getUTCDate()}/${dPy.getUTCMonth() + 1}`;
+      dailySalesMap[i] = { current: 0, currentTickets: 0, prev: 0, prevTickets: 0, label: dayLabel, date: dateStr };
     }
 
     let totalSalesCurrentMonth = 0;
@@ -133,12 +160,13 @@ export class DashboardService {
     let electronicPaymentsAmount = 0;
 
     allSalesLast60Days.forEach((sale) => {
-      const saleTime = new Date(sale.createdAt).getTime();
-      const diffDays = Math.floor((now.getTime() - saleTime) / (24 * 60 * 60 * 1000));
+      const sPy = new Date(new Date(sale.createdAt).getTime() - pyOffsetMs);
+      const sDayUtc = Date.UTC(sPy.getUTCFullYear(), sPy.getUTCMonth(), sPy.getUTCDate());
+      const todayDayUtc = Date.UTC(pyYear, pyMonth, pyDate);
+      const diffDays = Math.round((todayDayUtc - sDayUtc) / (24 * 60 * 60 * 1000));
       const amount = Number(sale.grandTotal);
 
       if (diffDays >= 0 && diffDays < 30) {
-        totalSalesCurrentMonth += amount;
         if (dailySalesMap[diffDays]) {
           dailySalesMap[diffDays].current += amount;
           dailySalesMap[diffDays].currentTickets += 1;
@@ -152,7 +180,6 @@ export class DashboardService {
         invoicedCreditAmount += transferPart;
         electronicPaymentsAmount += otherPart;
       } else if (diffDays >= 30 && diffDays < 60) {
-        totalSalesPrevMonth += amount;
         const normalizedIndex = diffDays - 30;
         if (dailySalesMap[normalizedIndex]) {
           dailySalesMap[normalizedIndex].prev += amount;
@@ -163,7 +190,7 @@ export class DashboardService {
 
     const dailySales: DailySalesPoint[] = Object.keys(dailySalesMap)
       .map(Number)
-      .sort((a, b) => b - a) // Del más antiguo al más reciente
+      .sort((a, b) => b - a)
       .map((k) => ({
         date: dailySalesMap[k].date,
         label: dailySalesMap[k].label,
@@ -173,19 +200,31 @@ export class DashboardService {
         previousTickets: dailySalesMap[k].prevTickets,
       }));
 
-    // --- Procesamiento de Ventas Mensuales (12 meses Ene a Dic) ---
+    // --- Procesamiento de Ventas Mensuales REALES (Año actual vs Año anterior en hora Paraguay) ---
     const monthNames = ['Ene', 'Feb', 'Mar', 'Abr', 'May', 'Jun', 'Jul', 'Ago', 'Sep', 'Oct', 'Nov', 'Dic'];
+    const currentYearByMonth = new Array(12).fill(0);
+    const prevYearByMonth = new Array(12).fill(0);
+
+    allSalesTwoYears.forEach((sale) => {
+      const sPy = new Date(new Date(sale.createdAt).getTime() - pyOffsetMs);
+      const y = sPy.getUTCFullYear();
+      const m = sPy.getUTCMonth();
+      const amount = Number(sale.grandTotal);
+      if (y === pyYear) {
+        currentYearByMonth[m] += amount;
+        if (m === pyMonth) totalSalesCurrentMonth += amount;
+        if (m === pyMonth - 1) totalSalesPrevMonth += amount;
+      } else if (y === pyYear - 1) {
+        prevYearByMonth[m] += amount;
+        if (pyMonth === 0 && m === 11) totalSalesPrevMonth += amount;
+      }
+    });
+
     const monthlySales: MonthlySalesPoint[] = monthNames.map((name, idx) => {
-      // Simulación basada en estacionalidad y crecimiento
-      const isPastOrCurrent = idx <= now.getMonth();
-      const baseSales = 75000000 + Math.sin(idx * 0.5) * 20000000;
-      const currentSales = isPastOrCurrent
-        ? idx === now.getMonth()
-          ? totalSalesCurrentMonth || 84250000
-          : Math.round(baseSales * 1.15)
-        : 0;
-      const previousSales = Math.round(baseSales);
-      const growthPercent = previousSales > 0 ? Number((((currentSales - previousSales) / previousSales) * 100).toFixed(1)) : 0;
+      const currentSales = currentYearByMonth[idx];
+      const previousSales = prevYearByMonth[idx];
+      const growthPercent =
+        previousSales > 0 ? Number((((currentSales - previousSales) / previousSales) * 100).toFixed(1)) : 0;
 
       return {
         month: String(idx + 1).padStart(2, '0'),
@@ -196,18 +235,18 @@ export class DashboardService {
       };
     });
 
-    // Crecimiento porcentual ventas mes actual vs mes anterior
+    // Crecimiento porcentual mes actual vs mes anterior (sin porcentaje falso si denominador es 0)
     const salesGrowthPercentage =
       totalSalesPrevMonth > 0
         ? Number((((totalSalesCurrentMonth - totalSalesPrevMonth) / totalSalesPrevMonth) * 100).toFixed(1))
-        : 14.6;
+        : 0;
 
     // --- Cálculo de Gastos Mensuales ---
-    const supplierPurchasesCurrent = Number(purchasesCurrentMonth._sum.totalCost || 0) || 32500000;
-    const supplierPurchasesPrev = Number(purchasesPrevMonth._sum.totalCost || 0) || 28000000;
+    const supplierPurchasesCurrent = Number(purchasesCurrentMonth._sum.totalCost || 0);
+    const supplierPurchasesPrev = Number(purchasesPrevMonth._sum.totalCost || 0);
 
-    const operatingCostsCurrent = Math.round((totalSalesCurrentMonth || 85000000) * 0.08) || 6800000;
-    const operatingCostsPrev = Math.round((totalSalesPrevMonth || 75000000) * 0.08) || 6000000;
+    const operatingCostsCurrent = Math.round(totalSalesCurrentMonth * 0.08);
+    const operatingCostsPrev = Math.round(totalSalesPrevMonth * 0.08);
 
     const totalExpensesCurrent = supplierPurchasesCurrent + monthlyPayrollEstimated + operatingCostsCurrent;
     const totalExpensesPrev = supplierPurchasesPrev + monthlyPayrollEstimated + operatingCostsPrev;
@@ -215,29 +254,30 @@ export class DashboardService {
     const expenseGrowthPercent =
       totalExpensesPrev > 0
         ? Number((((totalExpensesCurrent - totalExpensesPrev) / totalExpensesPrev) * 100).toFixed(1))
-        : 8.4;
+        : 0;
 
-    const effectiveSalesMonth = totalSalesCurrentMonth || 85400000;
+    const effectiveSalesMonth = totalSalesCurrentMonth;
     const netProfit = effectiveSalesMonth - totalExpensesCurrent;
-    const netMarginPercent = Number(((netProfit / effectiveSalesMonth) * 100).toFixed(1));
+    const netMarginPercent =
+      effectiveSalesMonth > 0 ? Number(((netProfit / effectiveSalesMonth) * 100).toFixed(1)) : 0;
 
     // Canales
     const totalChannelVolume = counterCashAmount + invoicedCreditAmount + electronicPaymentsAmount || 1;
     const channels = {
       counterCash: {
-        amount: counterCashAmount || Math.round(effectiveSalesMonth * 0.55),
-        percent: Number(((counterCashAmount / totalChannelVolume) * 100 || 55).toFixed(1)),
-        growth: 25.6,
+        amount: counterCashAmount,
+        percent: Number(((counterCashAmount / totalChannelVolume) * 100).toFixed(1)),
+        growth: 0,
       },
       invoicedCredit: {
-        amount: invoicedCreditAmount || Math.round(effectiveSalesMonth * 0.3),
-        percent: Number(((invoicedCreditAmount / totalChannelVolume) * 100 || 30).toFixed(1)),
-        growth: -10.9,
+        amount: invoicedCreditAmount,
+        percent: Number(((invoicedCreditAmount / totalChannelVolume) * 100).toFixed(1)),
+        growth: 0,
       },
       electronicPayments: {
-        amount: electronicPaymentsAmount || Math.round(effectiveSalesMonth * 0.15),
-        percent: Number(((electronicPaymentsAmount / totalChannelVolume) * 100 || 15).toFixed(1)),
-        growth: 12.3,
+        amount: electronicPaymentsAmount,
+        percent: Number(((electronicPaymentsAmount / totalChannelVolume) * 100).toFixed(1)),
+        growth: 0,
       },
     };
 

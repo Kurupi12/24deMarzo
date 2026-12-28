@@ -29,6 +29,7 @@ interface WeeklyReceiptModalProps {
   isOpen: boolean;
   onClose: () => void;
   onCashPayoutUpdated?: () => Promise<void> | void;
+  isWeekClosed?: boolean;
 }
 
 export function WeeklyReceiptModal({
@@ -37,6 +38,7 @@ export function WeeklyReceiptModal({
   isOpen,
   onClose,
   onCashPayoutUpdated,
+  isWeekClosed = false,
 }: WeeklyReceiptModalProps) {
   const { user } = useAuth();
   const isAdmin = user?.role === 'SUPER_ADMIN' || user?.role === 'ADMIN';
@@ -68,7 +70,7 @@ export function WeeklyReceiptModal({
   const baseFileName = `Recibo_Semanal_${settlement.firstName}_${settlement.lastName}`;
   const netAmount = Math.round(Number(settlement.netPayable || 0));
   const activeCashPayout = localCashPayout ?? settlement.cashPayout ?? null;
-  const needsCashDecision = netAmount > 0 && !activeCashPayout && !markedNonCash;
+  const needsCashDecision = !isWeekClosed && netAmount > 0 && !activeCashPayout && !markedNonCash;
 
   const executePrint = () => {
     printElementById('printable-weekly-receipt', {
@@ -274,7 +276,7 @@ export function WeeklyReceiptModal({
                   {formatCurrencyPYG(activeCashPayout.amount)} (no volverá a descontar al reimprimir).
                 </span>
               </div>
-              {isAdmin && activeCashPayout.shiftIsOpen && (
+              {isAdmin && activeCashPayout.shiftIsOpen && !isWeekClosed && (
                 <button
                   type="button"
                   disabled={processingCash}
@@ -285,6 +287,13 @@ export function WeeklyReceiptModal({
                   <span>Anular egreso de Caja</span>
                 </button>
               )}
+            </div>
+          ) : isWeekClosed ? (
+            <div className="text-[11px] font-mono text-emerald-300 flex items-center gap-2">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+              <span>
+                <strong>Semana Pagada y Finalizada:</strong> no se permiten nuevos egresos de Caja para evitar pagos duplicados (reabrí la semana solo si necesitás corregir).
+              </span>
             </div>
           ) : markedNonCash ? (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs">

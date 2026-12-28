@@ -406,15 +406,39 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
 
         <div className="p-3.5 rounded-xl bg-card border border-card-border space-y-1">
           <div className="flex items-center justify-between text-muted-foreground text-xs">
-            <span>Neto Total a Desembolsar</span>
+            <span>Neto Total de la Semana</span>
             <DollarSign className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-xl font-bold font-mono text-emerald-400">
             {formatCurrencyPYG(summary.totalNetPayable)}
           </div>
-          <p className="text-[10px] text-muted-foreground font-mono">
-            Efectivo real para el pago de haberes
-          </p>
+          {(() => {
+            const paidCash = settlements.reduce((sum, emp) => sum + Number(emp.cashPayout?.amount || 0), 0);
+            const paidNonCash = settlements.reduce((sum, emp) => {
+              if (emp.cashPayout || Number(emp.netPayable || 0) <= 0) return sum;
+              try {
+                const isNonCash =
+                  typeof window !== 'undefined' &&
+                  localStorage.getItem(`weekly_noncash_${startDate}_${endDate}_${emp.id}`) === '1';
+                return isNonCash ? sum + Math.round(Number(emp.netPayable || 0)) : sum;
+              } catch {
+                return sum;
+              }
+            }, 0);
+            const totalPaid = paidCash + paidNonCash;
+            const pendingBalance = Math.max(0, Math.round(Number(summary.totalNetPayable || 0)) - totalPaid);
+            return (
+              <div className="text-[10px] font-mono space-y-0.5">
+                <p className="text-emerald-300/90">
+                  Ya pagado: <strong>{formatCurrencyPYG(totalPaid)}</strong>
+                  {paidNonCash > 0 ? ` (Caja: ${formatCurrencyPYG(paidCash)} | Fuera: ${formatCurrencyPYG(paidNonCash)})` : ''}
+                </p>
+                <p className={pendingBalance > 0 ? 'text-amber-300 font-semibold' : 'text-emerald-400 font-semibold'}>
+                  Saldo pendiente: <strong>{formatCurrencyPYG(pendingBalance)}</strong>
+                </p>
+              </div>
+            );
+          })()}
         </div>
       </div>
 
@@ -797,6 +821,7 @@ export function WeeklySettlementPanel({ onFinanceOverdraft }: WeeklySettlementPa
           isOpen={!!selectedSettlementForReceipt}
           onClose={() => setSelectedSettlementForReceipt(null)}
           onCashPayoutUpdated={fetchSettlements}
+          isWeekClosed={Boolean(closedPeriod)}
         />
       )}
 

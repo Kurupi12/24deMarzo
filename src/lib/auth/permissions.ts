@@ -46,8 +46,8 @@ export const ROLE_DEFINITIONS: Record<SystemRole, RoleConfig> = {
     label: 'Administración Operativa (Fátima)',
     badgeColor: 'text-teal-400 border-teal-500/30',
     badgeBg: 'bg-teal-500/10',
-    description: 'Carga de productos, compras chicas desde su caja, facturas, notas de pedido, recibos y nómina de personal. Precios protegidos por código.',
-    allowedModules: ['dashboard', 'inventory', 'purchases', 'billing', 'shifts', 'scheduled', 'hr', 'fleet'],
+    description: 'Carga de compras desde su caja, facturas, notas de pedido, recibos y nómina de personal. Catálogo y Dashboard Central reservados a Dirección.',
+    allowedModules: ['inventory', 'purchases', 'billing', 'shifts', 'scheduled', 'hr', 'fleet'],
   },
   CASHIER: {
     label: 'Cajero de Mostrador',
@@ -85,6 +85,10 @@ export const ROLE_DEFINITIONS: Record<SystemRole, RoleConfig> = {
     allowedModules: ['dashboard', 'inventory', 'billing'],
   },
 };
+
+export function isDirectionRole(role: string | undefined | null): boolean {
+  return role === 'SUPER_ADMIN' || role === 'ADMIN';
+}
 
 /**
  * Verifica si un rol tiene permiso para acceder a un módulo específico

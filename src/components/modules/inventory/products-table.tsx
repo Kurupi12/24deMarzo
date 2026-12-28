@@ -29,6 +29,7 @@ interface ProductsTableProps {
   onOpenKardex: (product: ProductItem) => void;
   onEditProduct: (product: ProductItem) => void;
   onDeleteProduct: (product: ProductItem) => void;
+  canManageCatalog?: boolean;
   onSkuUpdated?: () => void;
   selectedProductIds?: Set<string>;
   onToggleProductSelect?: (product: ProductItem) => void;
@@ -44,6 +45,7 @@ export function ProductsTable({
   onOpenKardex,
   onEditProduct,
   onDeleteProduct,
+  canManageCatalog = true,
   onSkuUpdated,
   selectedProductIds,
   onToggleProductSelect,
@@ -208,14 +210,16 @@ export function ProductsTable({
                     ) : (
                       <div className="flex items-center gap-1.5 group">
                         <span>{p.sku}</span>
-                        <button
-                          type="button"
-                          onClick={() => startEditSku(p)}
-                          title="Edición rápida de código SKU"
-                          className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-muted-foreground hover:text-primary transition-opacity"
-                        >
-                          <Pencil className="w-3 h-3" />
-                        </button>
+                        {canManageCatalog && (
+                          <button
+                            type="button"
+                            onClick={() => startEditSku(p)}
+                            title="Edición rápida de código SKU"
+                            className="opacity-0 group-hover:opacity-100 p-0.5 rounded text-muted-foreground hover:text-primary transition-opacity"
+                          >
+                            <Pencil className="w-3 h-3" />
+                          </button>
+                        )}
                       </div>
                     )}
                   </td>
@@ -266,19 +270,21 @@ export function ProductsTable({
                     </div>
                   </td>
 
-                  {/* Acciones: Editar, Kardex, Eliminar */}
+                  {/* Acciones: Editar (solo Dirección), Kardex, Eliminar (solo Dirección) */}
                   <td className="py-2 px-3 text-center">
                     <div className="flex items-center justify-center gap-1">
-                      {/* Editar Completo */}
-                      <button
-                        type="button"
-                        onClick={() => onEditProduct(p)}
-                        title="Editar datos completos del producto"
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-card-border hover:border-primary text-muted-foreground hover:text-primary transition-colors text-[11px]"
-                      >
-                        <Pencil className="w-3 h-3" />
-                        <span>Editar</span>
-                      </button>
+                      {/* Editar Completo (solo Dirección) */}
+                      {canManageCatalog && (
+                        <button
+                          type="button"
+                          onClick={() => onEditProduct(p)}
+                          title="Editar datos completos del producto"
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded bg-[#0d121c] border border-card-border hover:border-primary text-muted-foreground hover:text-primary transition-colors text-[11px]"
+                        >
+                          <Pencil className="w-3 h-3" />
+                          <span>Editar</span>
+                        </button>
+                      )}
 
                       {/* Kardex */}
                       <button
@@ -291,15 +297,17 @@ export function ProductsTable({
                         <span>Kardex</span>
                       </button>
 
-                      {/* Eliminar */}
-                      <button
-                        type="button"
-                        onClick={() => onDeleteProduct(p)}
-                        title="Eliminar producto"
-                        className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-[#0d121c] border border-card-border hover:border-danger text-muted-foreground hover:text-danger transition-colors text-[11px]"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                      </button>
+                      {/* Eliminar (solo Dirección) */}
+                      {canManageCatalog && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteProduct(p)}
+                          title="Eliminar producto"
+                          className="inline-flex items-center gap-1 px-1.5 py-1 rounded bg-[#0d121c] border border-card-border hover:border-danger text-muted-foreground hover:text-danger transition-colors text-[11px]"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

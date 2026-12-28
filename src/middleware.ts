@@ -43,6 +43,14 @@ export async function middleware(req: NextRequest) {
     const { payload } = await jwtVerify(token, JWT_SECRET);
     const role = payload.role as string;
 
+    // Regla de Protección Estricta: Dashboard Central (/)
+    // Reservado a Dirección (SUPER_ADMIN, ADMIN). Operación inicia en /billing.
+    if (pathname === '/') {
+      if (role !== 'SUPER_ADMIN' && role !== 'ADMIN') {
+        return NextResponse.redirect(new URL('/billing', req.url));
+      }
+    }
+
     // Regla de Protección Estricta: Módulo de Recursos Humanos (/hr)
     // Permitido para SUPER_ADMIN, ADMIN, HR_MANAGER y OPERATIONAL_ADMIN (Fátima)
     if (pathname.startsWith('/hr')) {

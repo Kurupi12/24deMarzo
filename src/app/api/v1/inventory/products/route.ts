@@ -4,6 +4,8 @@ import { CreateProductSchema, UpdateProductSchema } from '@/modules/inventory/va
 import { createSuccessResponse, createErrorResponse } from '@/shared/types/api-response';
 import { AppError } from '@/shared/errors/app-error';
 import { prisma } from '@/lib/prisma';
+import { getSessionUser } from '@/lib/auth/session';
+import { isDirectionRole } from '@/lib/auth/permissions';
 import { z } from 'zod';
 
 export const dynamic = 'force-dynamic';
@@ -106,6 +108,13 @@ export async function POST(req: NextRequest) {
 
 export async function PUT(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser || !isDirectionRole(sessionUser.role)) {
+      return NextResponse.json(
+        createErrorResponse('Solo Dirección puede modificar manualmente productos del catálogo.', 'FORBIDDEN'),
+        { status: 403 }
+      );
+    }
     const body = await req.json();
     const validatedDto = UpdateProductSchema.parse(body);
     const updated = await inventoryService.updateProduct(validatedDto);
@@ -135,6 +144,13 @@ export async function PUT(req: NextRequest) {
 
 export async function PATCH(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser || !isDirectionRole(sessionUser.role)) {
+      return NextResponse.json(
+        createErrorResponse('Solo Dirección puede modificar manualmente productos del catálogo.', 'FORBIDDEN'),
+        { status: 403 }
+      );
+    }
     const body = await req.json();
 
     // Si viene la actualización completa
@@ -185,6 +201,13 @@ export async function PATCH(req: NextRequest) {
 
 export async function DELETE(req: NextRequest) {
   try {
+    const sessionUser = await getSessionUser();
+    if (!sessionUser || !isDirectionRole(sessionUser.role)) {
+      return NextResponse.json(
+        createErrorResponse('Solo Dirección puede eliminar productos del catálogo.', 'FORBIDDEN'),
+        { status: 403 }
+      );
+    }
     const { searchParams } = new URL(req.url);
     let id = searchParams.get('id');
 

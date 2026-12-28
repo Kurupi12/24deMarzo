@@ -9,8 +9,12 @@ import { EditProductModal } from './edit-product-modal';
 import { DeleteProductModal } from './delete-product-modal';
 import { StockCountModal, StockCountProductItem } from './stock-count-modal';
 import { Boxes, Plus, ClipboardCheck, Printer, X } from 'lucide-react';
+import { useAuth } from '@/lib/auth/auth-context';
+import { isDirectionRole } from '@/lib/auth/permissions';
 
 export function InventoryView() {
+  const { user } = useAuth();
+  const canManageCatalog = isDirectionRole(user?.role);
   const [products, setProducts] = useState<any[]>([]);
   const [total, setTotal] = useState(0);
   const [page, setPage] = useState(1);
@@ -221,8 +225,9 @@ export function InventoryView() {
         totalPages={totalPages}
         onPageChange={setPage}
         onOpenKardex={setSelectedProductForKardex}
-        onEditProduct={setSelectedProductForEdit}
-        onDeleteProduct={setSelectedProductForDelete}
+        onEditProduct={(p) => { if (canManageCatalog) setSelectedProductForEdit(p); }}
+        onDeleteProduct={(p) => { if (canManageCatalog) setSelectedProductForDelete(p); }}
+        canManageCatalog={canManageCatalog}
         onSkuUpdated={fetchProducts}
         selectedProductIds={selectedProductIds}
         onToggleProductSelect={handleToggleProductSelect}

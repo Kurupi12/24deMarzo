@@ -52,7 +52,7 @@ export function Sidebar() {
     <aside className="w-64 bg-card border-r border-card-border flex flex-col h-screen fixed left-0 top-0 z-40 select-none">
       {/* Cabecera de la barra lateral con Logo prominente */}
       <div className="h-20 flex items-center px-5 border-b border-card-border">
-        <Link href="/" className="flex items-center hover:opacity-90 transition-opacity">
+        <Link href={hasPermission('dashboard') ? '/' : '/billing'} className="flex items-center hover:opacity-90 transition-opacity">
           <DepositoLogo className="h-12 w-auto" />
         </Link>
       </div>

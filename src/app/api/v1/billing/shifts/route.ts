@@ -174,14 +174,53 @@ export async function GET() {
       );
       const creditSalesTotal = creditSalesList.reduce((sum, s) => sum + Number(s.grandTotal), 0);
 
-      // Emparejar cobros de libreta recibidos en ESTE turno contra las ventas en libreta de ESTE turno (por RUC)
-      // para descontar del total pendiente en Libreta las ventas que el cliente ya pagó hoy.
-      const shiftPaymentsPoolByRuc = new Map<string, number>();
-      for (const cp of currentShift.customerPayments || []) {
-        if (cp.status === 'CANCELLED') continue;
-        const key = (cp.customerRuc || '').trim().toUpperCase();
-        if (!key) continue;
-        shiftPaymentsPoolByRuc.set(key, (shiftPaymentsPoolByRuc.get(key) || 0) + Number(cp.amount || 0));
+      // Emparejar ventas en libreta de ESTE turno contra TODOS los cobros activos reales por RUC
+      // (descontando primero pedidos históricos previos), para que "Libreta Pendiente" concilie
+      // exactamente con Cuentas Corrientes incluso cuando existen saldos a favor previos.
+      const creditRucs = Array.from(
+        new Set(creditSalesList.map((cs) => (cs.customerRuc || '').trim()).filter(Boolean))
+      );
+
+      const accountPoolByRuc = new Map<string, number>();
+      if (creditRucs.length > 0) {
+        const [allCreditSalesForRucs, allActivePaymentsForRucs] = await Promise.all([
+          prisma.sale.findMany({
+            where: {
+              customerRuc: { in: creditRucs },
+              paymentCondition: { in: ['A_CUENTA', 'CREDITO'] },
+              status: { notIn: ['QUOTATION', 'CANCELLED'] },
+            },
+            select: { id: true, customerRuc: true, grandTotal: true },
+          }),
+          prisma.customerPayment.findMany({
+            where: {
+              customerRuc: { in: creditRucs },
+              status: { not: 'CANCELLED' },
+            },
+            select: { customerRuc: true, amount: true },
+          }),
+        ]);
+
+        const shiftSaleIdSet = new Set(creditSalesList.map((cs) => cs.id));
+        const paidByRuc = new Map<string, number>();
+        for (const p of allActivePaymentsForRucs) {
+          const k = (p.customerRuc || '').trim().toUpperCase();
+          paidByRuc.set(k, (paidByRuc.get(k) || 0) + Number(p.amount || 0));
+        }
+
+        const otherOrdersTotalByRuc = new Map<string, number>();
+        for (const os of allCreditSalesForRucs) {
+          if (shiftSaleIdSet.has(os.id)) continue;
+          const k = (os.customerRuc || '').trim().toUpperCase();
+          otherOrdersTotalByRuc.set(k, (otherOrdersTotalByRuc.get(k) || 0) + Number(os.grandTotal || 0));
+        }
+
+        for (const ruc of creditRucs) {
+          const k = ruc.toUpperCase();
+          const totalPaidForRuc = paidByRuc.get(k) || 0;
+          const otherOrdersTotal = otherOrdersTotalByRuc.get(k) || 0;
+          accountPoolByRuc.set(k, Math.max(0, totalPaidForRuc - otherOrdersTotal));
+        }
       }
 
       const creditSalesAsc = [...creditSalesList].sort(
@@ -194,11 +233,11 @@ export async function GET() {
       for (const cs of creditSalesAsc) {
         const key = (cs.customerRuc || '').trim().toUpperCase();
         const saleAmt = Number(cs.grandTotal || 0);
-        const availablePaid = key ? shiftPaymentsPoolByRuc.get(key) || 0 : 0;
+        const availablePaid = key ? accountPoolByRuc.get(key) || 0 : 0;
 
         if (availablePaid > 0 && saleAmt > 0) {
           const applied = Math.min(saleAmt, availablePaid);
-          shiftPaymentsPoolByRuc.set(key, availablePaid - applied);
+          accountPoolByRuc.set(key, availablePaid - applied);
           const remainingForSale = Math.max(0, saleAmt - applied);
           if (remainingForSale <= 0) {
             settledCreditSaleIds.push(cs.id);

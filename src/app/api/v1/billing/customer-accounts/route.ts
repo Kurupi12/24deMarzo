@@ -116,6 +116,7 @@ export async function GET(req: NextRequest) {
           totalDelivered,
           totalPaid,
           currentBalance,
+          unappliedCredit: Math.max(0, totalPaid - totalDelivered),
           isAlreadyInvoiced,
           lastInvoiceNumber,
           orders,

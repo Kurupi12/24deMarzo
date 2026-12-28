@@ -458,11 +458,13 @@ export function ScheduledOrdersPanel({ onOrderDispatched }: { onOrderDispatched?
 
         <div className="p-3.5 rounded-xl bg-card border border-card-border space-y-1">
           <div className="flex items-center justify-between text-muted-foreground text-xs">
-            <span>Total Mercadería Reservada</span>
+            <span>{filter === 'history' ? 'Total Mercadería Entregada' : 'Total Mercadería Reservada'}</span>
             <DollarSign className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-xl font-bold font-mono text-emerald-400">{formatCurrencyPYG(totalGrandTotal)}</div>
-          <span className="text-[10px] text-muted-foreground font-mono">Valor total de las notas de pedido</span>
+          <span className="text-[10px] text-muted-foreground font-mono">
+            {filter === 'history' ? 'Valor total de pedidos despachados' : 'Valor total de las notas de pedido'}
+          </span>
         </div>
 
         <div className="p-3.5 rounded-xl bg-card border border-card-border space-y-1">

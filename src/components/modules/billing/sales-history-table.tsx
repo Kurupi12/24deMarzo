@@ -2,6 +2,9 @@
 
 import React, { useState, useEffect } from 'react';
 import { formatCurrencyPYG } from '@/shared/utils/currency';
+import { formatCalendarDate, formatParaguayDateTime } from '@/shared/utils/paraguay-time';
+import { useAuth } from '@/lib/auth/auth-context';
+import { isDirectionRole } from '@/lib/auth/permissions';
 import {
   normalizePaymentBreakdown,
   hasMissingTransferReference,
@@ -40,6 +43,8 @@ export function SalesHistoryTable({
   onCancelSale,
   canCancelSale,
 }: SalesHistoryProps) {
+  const { user } = useAuth();
+  const isDirection = isDirectionRole(user?.role);
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
 
@@ -143,8 +148,12 @@ export function SalesHistoryTable({
           </thead>
           <tbody className="divide-y divide-card-border font-mono text-muted-foreground">
             {visibleSales.map((s) => {
-              const dateStr = format(new Date(s.createdAt), 'dd/MM HH:mm', { locale: es });
+              const dateStr = formatParaguayDateTime(s.createdAt);
               const invoice = s.invoice;
+              const isPendingReservation =
+                Boolean(s.isScheduled) && s.deliveryStatus !== 'DELIVERED' && s.status !== 'CANCELLED';
+              const downPaymentNum = Number(s.downPayment || 0);
+              const balanceDueNum = Number(s.balanceDue ?? (Number(s.grandTotal || 0) - downPaymentNum));
               const allowCancel =
                 onCancelSale &&
                 s.status !== 'CANCELLED' &&
@@ -154,9 +163,17 @@ export function SalesHistoryTable({
                 <tr key={s.id} className="hover:bg-muted/20 transition-colors">
                   <td className="py-2 px-2.5 whitespace-nowrap">
                     <span className="font-bold text-foreground block">{s.saleNumber}</span>
-                    <span className="text-[10px] text-muted-foreground font-mono">
+                    <span className="text-[10px] text-muted-foreground font-mono block">
                       {invoice?.invoiceNumber || 'Sin Factura'}
                     </span>
+                    {isDirection && s.user?.name && (
+                      <span
+                        className="block text-[9.5px] text-sky-400/90 font-sans truncate max-w-[140px] mt-0.5"
+                        title={`Registrado por: ${s.user.name}`}
+                      >
+                        Vend.: {s.user.name}
+                      </span>
+                    )}
                   </td>
                   <td className="py-2 px-2.5 font-sans">
                     <p className="font-medium text-foreground truncate max-w-[190px]">{s.customerName}</p>
@@ -199,10 +216,53 @@ export function SalesHistoryTable({
                     <span className="block text-[10px] text-muted-foreground font-mono mt-0.5">
                       {s.driver ? `Chofer: ${s.driver.firstName}` : 'Sin chofer'}
                     </span>
+                    {s.isScheduled && s.status !== 'CANCELLED' && (
+                      <span
+                        className={`inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9.5px] font-mono font-semibold border ${
+                          s.deliveryStatus === 'DELIVERED'
+                            ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400'
+                            : 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                        }`}
+                      >
+                        {s.deliveryStatus === 'DELIVERED' ? 'Entregado' : 'Pendiente entrega'}
+                      </span>
+                    )}
                   </td>
-                  <td className="py-2 px-2.5 text-[10.5px] whitespace-nowrap">{dateStr}</td>
+                  <td className="py-2 px-2.5 text-[10.5px] whitespace-nowrap">
+                    <span className="block">{dateStr}</span>
+                    {s.isScheduled && s.scheduledDeliveryDate && (
+                      <span className="block text-[9.5px] text-amber-300/85">
+                        Prev.: {formatCalendarDate(s.scheduledDeliveryDate)}
+                      </span>
+                    )}
+                  </td>
                   <td className="py-2 px-2.5 text-[11px] font-sans">
-                    {s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO' ? (
+                    {isPendingReservation ? (
+                      <>
+                        {downPaymentNum > 0 ? (
+                          <>
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-500/15 border border-sky-500/30 text-sky-300 text-[10px] font-mono font-bold">
+                              RESERVA &bull; SEÑA ABONADA
+                            </span>
+                            <span className="block text-[10px] text-emerald-400 font-mono mt-0.5">
+                              Seña: {formatCurrencyPYG(downPaymentNum)}
+                            </span>
+                            <span className="block text-[10px] text-amber-300/90 font-mono">
+                              Saldo c/ entrega: {formatCurrencyPYG(Math.max(0, balanceDueNum))}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <span className="inline-flex items-center px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 text-[10px] font-mono font-bold">
+                              RESERVA PENDIENTE
+                            </span>
+                            <span className="block text-[10px] text-amber-300/90 font-mono mt-0.5">
+                              Saldo c/ entrega: {formatCurrencyPYG(Math.max(0, balanceDueNum))}
+                            </span>
+                          </>
+                        )}
+                      </>
+                    ) : s.paymentCondition === 'A_CUENTA' || s.paymentCondition === 'CREDITO' ? (
                       <>
                         {s.accountPaymentStatus === 'PAID' ? (
                           <>
